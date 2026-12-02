@@ -1,13 +1,13 @@
 import { useLayoutEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { queryOptions, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CalendarClock, Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
+import { Clock3, CornerDownRight, GitBranch, Play, RotateCcw, Server, ServerOff, Square, Tag, Timer, Plus, X, Shield } from "lucide-react";
 import { api, qs, refLink, timeAgo, type S } from "../../../api/client";
-import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField } from "../../../components/ui";
+import { Empty, ErrorBox, Field, FieldGroup, FilterTabs, ListHead, Q, SearchField, useNamed } from "../../../components/ui";
 import { Select } from "../../../components/controls";
 import { useCiLive } from "../../../shell/live";
 import { useAct } from "../../../shell/toast";
-import { useConfirm } from "../../../shell/dialog";
+import { useConfirmRun } from "../decisions";
 import type { Ctx } from "../Project";
 import { PipelineTests } from "./Tests";
 import { MiniPipeline, RETRYABLE, StatusBadge, StatusIcon, duration, isActive, statusLabel } from "./Status";
@@ -37,13 +37,6 @@ export const isSystemPipeline = (p: { source: string }) => SYSTEM_SOURCES.has(p.
 /** Where a pipeline lives on this server (another project's for multi-project pipelines). */
 export function pipelineHref(ctx: Ctx, l: S["PipelineLink"]) {
   return l.project_id === ctx.p.id ? `${ctx.web}/-/pipelines/${l.iid}` : `/${l.project_path}/-/pipelines/${l.iid}`;
-}
-
-/** Before running a job: those that ask for a confirmation (`manual_confirmation`)
- *  ask it in the app's dialog. True to go on. */
-export function useConfirmRun() {
-  const confirm = useConfirm();
-  return (j: S["JobDto"]) => (j.manual_confirmation ? confirm({ title: `Run ${j.name}?`, body: j.manual_confirmation, action: `Run ${j.name}` }) : Promise.resolve(true));
 }
 
 /** A pipeline in the list; the child pipelines it started (`trigger: include`) go
@@ -160,18 +153,17 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
     queryKey: ["pipelines", ctx.p.id, status, gitRef],
     queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${ctx.p.id}/pipelines${qs({ status, ref: gitRef, per_page: 50 })}`),
   });
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Pipelines");
+  const run = ctx.p.can_push && (
+    <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
+      <Play size={15} /> Run pipeline
+    </Link>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Pipelines">
-        <Link className="btn" to={`${ctx.web}/-/pipeline_schedules`}>
-          <CalendarClock size={15} /> Schedules
-        </Link>
-        {ctx.p.can_push && (
-          <Link className="btn primary" to={`${ctx.web}/-/pipelines/new`}>
-            <Play size={15} /> Run pipeline
-          </Link>
-        )}
-      </ListHead>
+      {/* Schedules is beside Pipelines in its menu (shell/navItems.tsx) */}
+      <ListHead title="Pipelines">{!named && run}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label="Status"
@@ -187,7 +179,11 @@ export function PipelineList({ ctx }: { ctx: Ctx }) {
             { value: "manual", label: "Manual" },
           ]}
         />
-        <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder="Filter by branch or tag" />
+        {/* the search and the button keep together as the row wraps */}
+        <div className="toolbar-end">
+          <SearchField value={gitRef} onChange={(v) => setRef(v.trim())} placeholder="Filter by branch or tag" />
+          {named && run}
+        </div>
       </div>
       <Q q={q}>
         {(list) =>

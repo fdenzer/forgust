@@ -18,7 +18,7 @@ export const useMyGroups = (enabled = true) => useQuery({ ...myGroupsQuery, enab
 /** A project or a group was made, renamed, moved, archived or deleted: the lists of
  *  yours (kept a minute) are read again where they show. */
 export function refreshMine(qc: QueryClient) {
-  for (const queryKey of [["my-projects"], ["my-project-states"], ["groups"]]) qc.invalidateQueries({ queryKey });
+  for (const queryKey of [["my-projects"], ["my-project-states"], ["groups"], ["starred"]]) qc.invalidateQueries({ queryKey });
 }
 
 const myProjectsQuery = (search: string) =>
@@ -31,6 +31,12 @@ const myProjectsQuery = (search: string) =>
 /** The projects the user is a member of, the latest active first (the dashboard and its
  *  filter, the palette, the sidebar's recent projects, your work's cards). */
 export const useMyProjects = (search = "", enabled = true) => useQuery({ ...myProjectsQuery(search), enabled });
+
+/** The projects the user starred and may still read, the latest starred first: first in the
+ *  switcher and on the Projects page. A star given or taken back asks it again, as a project
+ *  renamed, archived or deleted does (`refreshMine`). */
+export const useStarred = (enabled = true) =>
+  useQuery({ queryKey: ["starred"], queryFn: () => api.get<S["ProjectDto"][]>("/user/starred"), staleTime: 5 * 60_000, enabled });
 
 const myProjectStatesQuery = queryOptions({
   queryKey: ["my-project-states"],
@@ -66,6 +72,8 @@ export const keys = {
   blob: (pid: number, commit: string, path: string, ref: string) => ["blob", pid, commit, path, ref] as const,
   mr: (pid: number, iid: number) => ["mr", pid, iid] as const,
   group: (id: number) => ["group", id] as const,
+  /** what needs attention in a project: the menu's notes and the Overview's For you */
+  attention: (pid: number) => ["attention", pid] as const,
 };
 
 const base = (pid: number) => `/projects/${pid}/repository`;
@@ -78,9 +86,14 @@ export const fetchers = {
   project: (id: number) => api.get<S["ProjectDetail"]>(`/projects/${id}`),
   pathResolve: (path: string) => api.get<S["Resolved"]>(`/resolve${qs({ path })}`),
   group: (id: number) => api.get<S["GroupDetail"]>(`/groups/${id}`),
+  attention: (pid: number) => api.get<S["ProjectAttention"]>(`/projects/${pid}/attention`),
 };
 
 const STALE = 30_000;
+
+/** What needs attention in a project, one request for the menu's notes and the Overview's For
+ *  you: kept a minute, as the menu asks on every page of the project. */
+export const attentionQuery = (pid: number) => ({ queryKey: keys.attention(pid), queryFn: () => fetchers.attention(pid), staleTime: 60_000 });
 
 async function prefetchCode(qc: QueryClient, pid: number, kind: "tree" | "blob", refAndPath: string) {
   const res = await qc.fetchQuery({ queryKey: keys.resolve(pid, refAndPath), queryFn: () => fetchers.resolve(pid, refAndPath), staleTime: 5_000 });

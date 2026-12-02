@@ -1,0 +1,150 @@
+import { test, expect, P, at, isMobile, freshProject } from "./fixtures";
+
+// A project opens on its Overview: what it is and where it is; its files are Code's Files page.
+
+test("a project opens on its Overview, and Code holds only its code", async ({ page }) => {
+  await page.goto(P);
+  const menu = page.locator(".sidebar");
+  if (!isMobile(page)) await expect(menu.locator(".side-link.active")).toHaveText(/Overview/);
+  // the README, and what the project holds
+  await expect(page.locator("#readme")).toContainText("A fixture project");
+  await expect(page.getByRole("complementary", { name: "About this project" })).toBeVisible();
+  await expect(page.locator(".page-head").getByRole("button", { name: "Clone" })).toBeVisible();
+  // the default branch's last 20 weeks, as Analytics counts them: in the background, after a push
+  const activity = page.getByRole("region", { name: "Activity" });
+  await expect(activity).toContainText(/\d+ commits? on main in 20 weeks, by \d+ (person|people)/, { timeout: 20_000 });
+  await expect(activity.getByRole("link", { name: "Analytics" })).toHaveAttribute("href", `${P}/-/analytics`);
+  // what it looks like, at a glance: the root's folders and files, each into Files (read there)
+  await expect(page.getByRole("region", { name: "Code" }).getByRole("link", { name: "src", exact: true })).toHaveAttribute("href", `${P}/-/tree/main/src`);
+  await expect(page.locator(".tree-row")).toHaveCount(0);
+  // on a phone the bar keeps to the sections
+  if (isMobile(page)) await expect(page.locator(".bottom-bar")).not.toContainText("Overview");
+
+  // Code: the files and the README, at an address of their own, without the project's head
+  if (isMobile(page)) await page.getByLabel("Open navigation").click();
+  await menu.getByRole("link", { name: "Code" }).click();
+  await at(page, `${P}/-/tree/main`);
+  // on a phone the drawer stays open on Code's pages: a page closes it
+  if (isMobile(page)) {
+    await menu.getByRole("link", { name: "Files" }).click();
+    await expect(menu).not.toBeInViewport();
+  }
+  await expect(page.getByRole("link", { name: "src", exact: true }).first()).toBeVisible();
+  // its README is the Overview's: not here again
+  await expect(page.locator("#readme")).toHaveCount(0);
+  await expect(page.locator(".page-head.repo-head")).toHaveCount(0);
+  await expect(page.getByRole("complementary", { name: "About this project" })).toHaveCount(0);
+  // a folder, and back to the Files page, not to the Overview: by the menu beside the tree, by
+  // its path on a phone
+  await page.getByRole("link", { name: "src", exact: true }).first().click();
+  await at(page, `${P}/-/tree/main/src`);
+  if (isMobile(page)) await page.locator(".files-bar .crumbs").getByRole("link", { name: P.split("/").pop(), exact: true }).click();
+  else await page.locator(".sidebar").getByRole("link", { name: "Files", exact: true }).click();
+  await at(page, `${P}/-/tree/main`);
+});
+
+test("For you: what waits on whoever can act on it, nothing for a guest or a reporter", async ({ page, browser }) => {
+  test.skip(isMobile(page), "the same page; the desktop run covers it");
+  const { project, web, api, remove } = await freshProject(page, "overview", { "README.md": "# Overview\n\nWhat this project is.\n" });
+  const username = `guest${Date.now() % 1_000_000}`;
+  const pw = "a-long-test-password";
+  const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: pw });
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    // a tag without a release waits on those who release
+    await api("post", `/projects/${project.id}/repository/tags`, { tag_name: "v0.1.0", ref: "main" });
+    await page.goto(web);
+    const forYou = page.getByRole("region", { name: "For you" });
+    await expect(forYou).toContainText("v0.1.0 has no release");
+    await expect(forYou.getByRole("link", { name: "Release v0.1.0" })).toHaveAttribute("href", `${web}/-/releases/new?tag=v0.1.0`);
+    // a guest has nothing to do here; on a private project it does not read the code either
+    const member = (level: string) => api("post", `/projects/${project.id}/members`, { username, access_level: level });
+    await member("guest");
+    const g = await guest.newPage();
+    await g.goto("/login");
+    await g.getByLabel("Username or email").fill(username);
+    await g.getByLabel("Password").fill(pw);
+    await g.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => g.evaluate(() => location.pathname)).not.toBe("/login");
+    await g.goto(web);
+    await expect(g.locator(".page-head h1")).toBeVisible();
+    await expect(g.getByText("You can see this project but not its code")).toBeVisible();
+    // their menu holds what they may open: no Code, the releases
+    await expect(g.locator(".sidebar").getByRole("link", { name: "Code", exact: true })).toHaveCount(0);
+    await expect(g.locator(".sidebar").getByRole("link", { name: "Releases", exact: true })).toHaveCount(1);
+    await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
+    await expect(g.getByRole("region", { name: "Code" })).toHaveCount(0);
+    // a reporter reads what the project is, and has nothing to do here either
+    await api("delete", `/projects/${project.id}/members/${user.id}`);
+    await member("reporter");
+    await g.reload();
+    await expect(g.locator("#readme")).toContainText("What this project is.");
+    // and what it looks like: its files at a glance
+    await expect(g.getByRole("region", { name: "Code" }).getByRole("link", { name: "README.md", exact: true })).toBeVisible();
+    await expect(g.getByRole("region", { name: "For you" })).toHaveCount(0);
+  } finally {
+    await guest.close();
+    await api("delete", `/admin/users/${user.id}`);
+    await remove();
+  }
+});
+
+test("a star: its count on the Overview, the project first in the switcher and on Projects", async ({ page, browser }) => {
+  // a person of its own: their switcher and their Projects page show nobody else's stars
+  const { project, web, api, remove } = await freshProject(page, "stars", { "README.md": "# Stars\n" });
+  const group = await api("get", `/resolve?path=${project.full_path.split("/")[0]}`);
+  const other = await api("post", "/projects", { namespace_id: group.id, name: `Other ${project.id}`, path: `other-${project.id}` });
+  const username = `star${project.id}`;
+  const pw = "a-long-test-password";
+  const user = await api("post", "/admin/users", { username, email: `${username}@example.com`, password: pw });
+  const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    for (const p of [project, other]) await api("post", `/projects/${p.id}/members`, { username, access_level: "developer" });
+    const s = await ctx.newPage();
+    await s.goto("/login");
+    await s.getByLabel("Username or email").fill(username);
+    await s.getByLabel("Password").fill(pw);
+    await s.getByRole("button", { name: "Sign in", exact: true }).click();
+    await expect.poll(() => s.evaluate(() => location.pathname)).not.toBe("/login");
+
+    // none yet: the word alone; once given, filled, with its count
+    await s.goto(web);
+    const head = s.locator(".page-head");
+    await expect(head.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await head.getByRole("button", { name: "Star", exact: true }).click();
+    await expect(head.getByRole("button", { name: "Starred 1" })).toHaveAttribute("aria-pressed", "true");
+    // someone else sees the count, not the star as theirs
+    await page.goto(web);
+    await expect(page.locator(".page-head").getByRole("button", { name: "Star 1" })).toHaveAttribute("aria-pressed", "false");
+
+    // from another project, the switcher lists it under Starred, and not again under Recent projects
+    await s.goto(`/${other.full_path}`);
+    await s.locator(".top-context").click();
+    const starred = s.getByRole("group", { name: "Starred" });
+    await expect(starred.getByRole("menuitem", { name: project.name })).toBeVisible();
+    await expect(s.getByRole("group", { name: "Recent projects" }).getByRole("menuitem", { name: project.name })).toHaveCount(0);
+    await s.keyboard.press("Escape");
+
+    // the Projects page: first, in a section of its own, once
+    await s.goto("/dashboard/projects");
+    const section = s.getByRole("region", { name: "Starred" });
+    await expect(section.locator(".project-row")).toHaveCount(1);
+    await expect(section.locator(".project-row")).toContainText(project.full_path);
+    await expect(s.locator(".project-row", { hasText: `/${project.path}` })).toHaveCount(1);
+    await expect(s.getByRole("heading", { name: "Other projects" })).toBeVisible();
+
+    // taken back: the word alone again, and the section goes
+    await s.goto(web);
+    await head.getByRole("button", { name: "Starred 1" }).click();
+    await expect(head.getByRole("button", { name: "Star", exact: true })).toHaveAttribute("aria-pressed", "false");
+    await s.goto("/dashboard/projects");
+    await expect(s.locator(".project-row", { hasText: `/${project.path}` })).toHaveCount(1);
+    await expect(s.getByRole("region", { name: "Starred" })).toHaveCount(0);
+  } finally {
+    await ctx.close();
+    // the person's stars go with them
+    await api("delete", `/admin/users/${user.id}`);
+    await api("delete", `/projects/${other.id}`);
+    await remove();
+  }
+});

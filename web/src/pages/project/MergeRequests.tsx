@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, ApiError, qs, refLink, timeAgo, type S } from "../../api/client";
 import { useSession } from "../../session";
-import { AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, UserLink, authorOf, noteAuthor, useDebounced } from "../../components/ui";
+import { awaiting, AuthorLink, Avatar, Badge, Empty, ErrorBox, Field, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, Spinner, UserLink, authorOf, noteAuthor, useDebounced, useNamed } from "../../components/ui";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
 import { TemplatePicker } from "../../components/templates";
 import { StateMark, StateOf, mrLook } from "../../components/states";
@@ -13,7 +13,7 @@ import { Popover, Segmented, Select, Switch } from "../../components/controls";
 import { ArrowRight, Check, CheckCircle2, ChevronDown, ChevronRight, Circle, CircleAlert, Clock3, FileDiff, Dot, GitBranch, GitCommitHorizontal, GitMerge, MessageSquare, Milestone as MilestoneIcon, FileWarning, Tag, PanelRightClose, PanelRightOpen, Pencil, RotateCcw, X, XCircle } from "lucide-react";
 import { fetchers, keys, usePrefetch } from "../../prefetch";
 import { StatusIcon, duration, isActive, statusLabel } from "./ci/Status";
-import { isSystemPipeline, usePipeline } from "./ci/Pipelines";
+import { isSystemPipeline, pipelineQuery, usePipeline } from "./ci/Pipelines";
 import { usePref } from "../../shell/theme";
 import { useAct, useToast } from "../../shell/toast";
 import { useConfirm } from "../../shell/dialog";
@@ -67,15 +67,16 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
     queryFn: () => api.get<S["MrCount"]>(`/projects/${ctx.p.id}/merge_requests_count${qs({ search: term })}`),
   });
   const c = counts.data;
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Merge requests");
+  const newMr = ctx.p.can_push && (
+    <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
+      New merge request
+    </Link>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Merge requests">
-        {ctx.p.can_push && (
-          <Link className="btn primary" to={`${ctx.web}/-/merge_requests/new`}>
-            New merge request
-          </Link>
-        )}
-      </ListHead>
+      <ListHead title="Merge requests">{!named && newMr}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label="State"
@@ -88,7 +89,11 @@ export function MergeRequestList({ ctx }: { ctx: Ctx }) {
             { value: "all", label: "All", count: c && c.opened + c.merged + c.closed },
           ]}
         />
-        <SearchField value={search} onChange={setSearch} placeholder="Filter by title or branch" />
+        {/* the search and the button keep together as the row wraps */}
+        <div className="toolbar-end">
+          <SearchField value={search} onChange={setSearch} placeholder="Filter by title or branch" />
+          {named && newMr}
+        </div>
       </div>
       {state === "opened" && <RecentBranchBanner ctx={ctx} />}
       <Q q={q}>
@@ -287,6 +292,17 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   useLiveUpdates(ctx.p.id);
   const q = useQuery({ queryKey: keys.mr(ctx.p.id, iid), queryFn: () => fetchers.mr(ctx.p.id, iid) });
   usePageTitle(q.data && `${q.data.title} · Merge request !${iid}`);
+  // the readiness card's own questions (Readiness, same keys), asked with the merge request
+  // rather than once it is shown: the overview comes in one piece, where the card used to
+  // push all below it down as it came (half a phone's screen)
+  const open = tab === "overview" && (q.data?.state ?? "opened") === "opened";
+  const path = `/projects/${ctx.p.id}/merge_requests/${iid}`;
+  const status = useQuery({ queryKey: ["mr", ctx.p.id, iid, "status"], queryFn: () => api.get<S["MergeStatus"]>(`${path}/merge_status`), enabled: open });
+  const pipes = useQuery({ queryKey: ["mr-pipelines", ctx.p.id, iid], queryFn: () => api.get<S["PipelineSummary"][]>(`${path}/pipelines`), enabled: open });
+  // and its pipeline's jobs, which the card lists
+  const ciIid = pipes.data?.find((x) => !isSystemPipeline(x))?.iid;
+  const jobs = useQuery({ ...pipelineQuery(ctx.p.id, ciIid ?? 0), enabled: open && ciIid != null });
+  const holding = open && (awaiting(status) || awaiting(pipes) || (ciIid != null && awaiting(jobs)));
   const base = `${ctx.web}/-/merge_requests/${iid}`;
   const nav = useNavigate();
   const [panel, setPanel] = usePref("mr.panel", true);
@@ -294,6 +310,7 @@ export function MergeRequestPage({ ctx, iid, tab }: { ctx: Ctx; iid: number; tab
   return (
     <Q q={q}>
       {(m) => {
+        if (holding) return <Spinner />;
         const v = m.versions[0];
         const canEdit = m.can_edit && m.state !== "merged";
         const aside = panel && tab === "overview";
@@ -450,6 +467,8 @@ function MrAside({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
   const act = useAct(() => {
     qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
     qc.invalidateQueries({ queryKey: ["mrs", ctx.p.id] });
+    // a review given or asked changes what waits for whom: Home, and the menu's "N to review"
+    qc.invalidateQueries({ queryKey: ["work"] });
   });
   return (
     <aside className="mr-aside" aria-label="Merge request details">
@@ -1062,7 +1081,11 @@ function Thread({ ctx, m, root, replies, boxed }: { ctx: Ctx; m: S["MrDetail"]; 
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const path = `/projects/${ctx.p.id}/merge_requests/${m.iid}`;
-  const refresh = () => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+    // a reviewer's reply counts as their review (what waits for them changes)
+    qc.invalidateQueries({ queryKey: ["work"] });
+  };
   const send = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -1242,6 +1265,8 @@ function Activity({ ctx, m, notes }: { ctx: Ctx; m: S["MrDetail"]; notes: S["Not
       // History hides comments: back to everything, so the new one shows
       if (filter === "history") setFilter("all");
       qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+      // a reviewer's comment counts as their review (what waits for them changes)
+      qc.invalidateQueries({ queryKey: ["work"] });
     } catch (err) {
       setError(err);
     }
@@ -1451,7 +1476,7 @@ function MrCommits({ ctx, iid }: { ctx: Ctx; iid: number }) {
   return (
     <Q q={q}>
       {(list) => (
-        <div className="list">
+        <div className="list commit-list">
           {list.map((c) => (
             <CommitRow key={c.id} ctx={ctx} c={c} signature={signatures[c.id]} />
           ))}
@@ -1511,7 +1536,12 @@ function Changes({ ctx, m }: { ctx: Ctx; m: S["MrDetail"] }) {
             threads,
             unresolved,
             composer: (_key, pos: NewComment, close) => (
-              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} onDone={() => qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] })} />
+              <Composer projectId={ctx.p.id} path={path} version={version} pos={pos} canInternal={m.can_comment_internal} close={close} onDone={() => {
+                  qc.invalidateQueries({ queryKey: ["mr", ctx.p.id, m.iid] });
+                  // a reviewer's line comment counts as their review
+                  qc.invalidateQueries({ queryKey: ["work"] });
+                }}
+              />
             ),
           }
         : undefined,

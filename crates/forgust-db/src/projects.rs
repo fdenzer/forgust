@@ -89,6 +89,26 @@ pub async fn find(e: impl PgExecutor<'_>, id: i64) -> Result<Option<Project>> {
     .await
 }
 
+/// The projects a person starred, the latest first (at most `limit`), in one query: whether
+/// they may still read each is the caller's to check.
+pub async fn starred_by(e: impl PgExecutor<'_>, user_id: i64, limit: i64) -> Result<Vec<Project>> {
+    sqlx::query_as!(
+        Project,
+        r#"SELECT p.id, p.namespace_id, p.name, p.path, r.path AS "full_path!", p.description, p.visibility,
+                  p.default_branch, p.ref_format, p.created_at, p.last_activity_at, n.traversal_ids, p.avatar_at, p.archived_at
+           FROM project_stars s
+           JOIN projects p ON p.id = s.project_id
+           JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
+           JOIN namespaces n ON n.id = p.namespace_id
+           WHERE s.user_id = $1
+           ORDER BY s.created_at DESC, s.project_id DESC LIMIT $2"#,
+        user_id,
+        limit
+    )
+    .fetch_all(e)
+    .await
+}
+
 /// Projects in a namespace or any namespace under it that the viewer may see,
 /// the most active first, at most `limit`.
 pub async fn in_subtree_visible(
@@ -189,7 +209,7 @@ pub async fn for_user(e: impl PgExecutor<'_>, user_id: i64, search: &str, limit:
            JOIN projects p ON p.id = a.project_id
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
-           WHERE a.user_id = $1 AND ($2 = '' OR r.path ILIKE '%' || $2 || '%')
+           WHERE a.user_id = $1 AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)
            ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4"#,
         user_id,
         search,
@@ -233,7 +253,7 @@ pub async fn explore(e: impl PgExecutor<'_>, signed_in: bool, search: &str, limi
            FROM projects p
            JOIN routes r ON r.source_type = 'project' AND r.source_id = p.id
            JOIN namespaces n ON n.id = p.namespace_id
-           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR r.path ILIKE '%' || $2 || '%')
+           WHERE (p.visibility = 20 OR (p.visibility = 10 AND $1)) AND ($2 = '' OR strpos(lower(r.path), lower($2)) > 0)
            ORDER BY p.last_activity_at DESC LIMIT $3 OFFSET $4"#,
         signed_in,
         search,

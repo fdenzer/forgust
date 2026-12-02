@@ -3,7 +3,7 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { CheckCircle2, GitMerge, GitPullRequestClosed, GitPullRequestArrow, MessageSquare, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { api, qs, timeAgo, type S } from "../../api/client";
-import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced } from "../../components/ui";
+import { AuthorLink, Avatar, Badge, ConfidentialMark, Empty, ErrorBox, Field, FieldGroup, FilterTabs, ImportedMark, InternalMark, InternalToggle, ListHead, Q, SearchField, authorOf, Pager, useDebounced, useNamed } from "../../components/ui";
 import { Select, Switch } from "../../components/controls";
 import { TemplatePicker } from "../../components/templates";
 import { MarkdownEditor } from "../../components/MarkdownEditor";
@@ -54,15 +54,16 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
     placeholderData: (prev) => prev,
   });
   const labelTo = (l: S["Label"]) => `${ctx.web}/-/issues?label=${encodeURIComponent(l.name)}`;
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Issues");
+  const newIssue = user && (
+    <Link className="btn primary" to={`${ctx.web}/-/issues/new`}>
+      New issue
+    </Link>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Issues">
-        {user && (
-          <Link className="btn primary" to={`${ctx.web}/-/issues/new`}>
-            New issue
-          </Link>
-        )}
-      </ListHead>
+      <ListHead title="Issues">{!named && newIssue}</ListHead>
       <div className="list-toolbar">
         <FilterTabs
           label="State"
@@ -94,6 +95,7 @@ export function IssueList({ ctx }: { ctx: Ctx }) {
             />
           )}
           <SearchField value={search} onChange={(v) => (setSearch(v), setPage(1))} placeholder="Filter by title or #number" />
+          {named && newIssue}
         </div>
       </div>
       <Q q={q}>
@@ -603,7 +605,7 @@ export function LabelsPage({ ctx }: { ctx: Ctx }) {
       <ListHead title="Labels" sub="Sort issues and merge requests by topic, priority or team.">
         {ctx.p.can_push && (
           <button className="btn primary" onClick={() => setEditing("new")}>
-            <Plus size={15} /> Add a label
+            <Plus size={14} /> Add a label
           </button>
         )}
       </ListHead>

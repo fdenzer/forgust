@@ -110,6 +110,34 @@ test("your work keeps review requests you already reviewed apart from those wait
   }
 });
 
+test("a comment given as a reviewer takes the menu's \"to review\" note down at once", async ({ page }) => {
+  test.skip(isMobile(page), "the menu's notes are in the drawer there; the desktop run covers it");
+  const call = await apiCall(page);
+  const project = await call("get", `/resolve?path=${P.slice(1)}`);
+  const me = await call("get", `/users/${ADMIN}`);
+  const mr2 = `/projects/${project.id}/merge_requests/2`;
+  const entry = page.locator(".sidebar .side-link", { hasText: "Merge requests" });
+  const waiting = async () => Number(/(\d+) to review/.exec(await entry.innerText())?.[1] ?? 0);
+  // !2 is shared: whatever happens, leave no reviewer and no comment behind
+  let note: { id: number } | null = null;
+  try {
+    await call("put", mr2, { reviewer_ids: [] });
+    await call("put", mr2, { reviewer_ids: [me.id] });
+    await page.goto(`${MR}/2`);
+    await expect(entry).toContainText(/\d+ to review/);
+    const before = await waiting();
+    const posted = page.waitForResponse((r) => r.request().method() === "POST" && /\/merge_requests\/2\/notes$/.test(r.url()));
+    await page.getByRole("textbox", { name: /comment/i }).last().fill("Looked at it.");
+    await page.getByRole("button", { name: "Comment", exact: true }).click();
+    note = await (await posted).json();
+    // the comment is the admin's review: one less waits, without leaving the page
+    await expect.poll(waiting).toBe(before - 1);
+  } finally {
+    if (note) await call("delete", `${mr2}/notes/${note.id}`);
+    await call("put", mr2, { reviewer_ids: [] });
+  }
+});
+
 test("references in a comment preview link to what they name", async ({ page }) => {
   await page.goto(`${MR}/2`);
   const box = page.getByRole("textbox", { name: /comment/i }).last();
@@ -214,8 +242,9 @@ test("hovering a reference or a name shows a card", async ({ page }) => {
   await expect(page.getByRole("tooltip")).toContainText("Branch");
   await expect(page.getByRole("tooltip")).toContainText("feature/checkout");
   await page.mouse.move(0, 0);
+  // the branch's last commit, on the Overview's glance at the code
   await page.goto(P);
-  await page.locator(`a[href*="/-/commit/"]`).first().hover();
+  await page.locator(`.code-glance-commit a[href*="/-/commit/"]`).hover();
   await expect(page.getByRole("tooltip")).toContainText("Commit");
   await expect(page.getByRole("tooltip")).toContainText("authored");
 });
@@ -337,8 +366,8 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
   const branch = `e2e-edit-${Date.now() % 100000}`;
   try {
     // edit README on main, committed to a new branch → the new merge request form
-    await page.goto(`${P}/-/blob/main/README.md`);
-    await page.getByRole("link", { name: "Edit this file" }).click();
+    // the file's own editor is reached by its address (the file's pencil opens the web IDE)
+    await page.goto(`${P}/-/edit/main/README.md`);
     const editor = page.getByRole("textbox", { name: "File content" });
     await expect(editor).toContainText("A fixture project");
     await editor.fill("# Shop\n\nEdited in the browser.\n");
@@ -347,15 +376,22 @@ test("edit a file in the browser onto a new branch, add and delete files, manage
     await page.getByRole("button", { name: "Commit changes" }).click();
     await expect(page.getByRole("heading", { name: "New merge request" })).toBeVisible();
     await expect(page).toHaveURL(new RegExp(`source=${branch}`));
-    // a new file, straight on that branch
-    await page.goto(`${P}/-/tree/${branch}/docs`);
-    await page.getByRole("link", { name: /New file/ }).click();
+    // a new file, straight on that branch, in the single-file editor (by its address: the files
+    // have no New file, the web IDE adds them; the Smart View writes assay.toml through it)
+    await page.goto(`${P}/-/new/${branch}/docs`);
     await page.getByLabel("File path").fill("docs/added.md");
     await page.getByRole("textbox", { name: "File content" }).fill("Added\n");
     await page.getByRole("button", { name: "Commit changes" }).click();
     await expect(page.getByText("Added", { exact: true })).toBeVisible();
-    // deleted again
-    await page.getByRole("link", { name: "Delete this file" }).click();
+    // deleted again: from its head, or its ⋯ where its icons have no room (a phone, a laptop with
+    // the tree beside it)
+    const more = page.getByRole("button", { name: "More on this file" });
+    // the file's page, not the editor's text still there
+    await expect(more.or(page.getByRole("link", { name: "Delete this file" }))).toBeVisible();
+    if (await more.isVisible()) {
+      await more.click();
+      await page.getByRole("menuitem", { name: "Delete this file" }).click();
+    } else await page.getByRole("link", { name: "Delete this file" }).click();
     await page.getByRole("button", { name: "Delete the file" }).click();
     await expect(page.getByRole("link", { name: "added.md" })).toHaveCount(0);
     // the branches page: create and delete one

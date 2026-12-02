@@ -29,14 +29,27 @@ pub struct ListTop {
     /// Only the groups you belong to (yours, not every one you may see).
     #[serde(default)]
     pub member: bool,
+    /// The groups at any depth whose name or full path has it, the closest first (at most 20):
+    /// a group picker's suggestions.
+    #[serde(default)]
+    pub search: String,
 }
 
+/// How many groups a search answers with.
+const SEARCH_LIMIT: i64 = 20;
+
 /// Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.
+/// With `search`, the groups at any depth whose name or full path has it, subgroups too.
 #[utoipa::path(get, path = "/api/v1/groups", params(ListTop), responses((status = 200, body = [GroupDto])), tag = "groups")]
 pub async fn list_top(State(state): State<AppState>, Viewer(p): Viewer, Query(q): Query<ListTop>) -> ApiResult<Json<Vec<GroupDto>>> {
     let uid = p.direct_user().map(|u| u.id);
     let signed_in = p.sees_internal();
-    let list = forgust_db::namespaces::top_level_visible(&state.db, uid, p.is_admin(), signed_in, q.member).await?;
+    let search = q.search.trim();
+    let list = if search.is_empty() {
+        forgust_db::namespaces::top_level_visible(&state.db, uid, p.is_admin(), signed_in, q.member).await?
+    } else {
+        forgust_db::namespaces::search_visible(&state.db, search, uid, p.is_admin(), signed_in, q.member, SEARCH_LIMIT).await?
+    };
     Ok(Json(list.iter().map(|n| GroupDto::from(n, &state.cfg)).collect()))
 }
 
@@ -234,12 +247,9 @@ pub async fn project_states(
     let ns = group_for(&state, &p, &id, GroupAction::Read).await?;
     let list = forgust_db::projects::in_namespace_visible(&state.db, ns.id, p.direct_user().map(|u| u.id), p.is_admin(), p.sees_internal())
         .await?;
-    let mut ids = Vec::new();
-    for x in list.iter().filter(|x| !x.archived()).take(STATE_LIMIT) {
-        if crate::auth::authz::can_project(&state, &p, crate::auth::authz::ProjectAction::ReadCode, x).await? {
-            ids.push(x.id);
-        }
-    }
+    let open = list.iter().filter(|x| !x.archived()).take(STATE_LIMIT);
+    let ids: Vec<_> =
+        crate::auth::authz::readable(&state, &p, crate::auth::authz::ProjectAction::ReadCode, open).await?.iter().map(|x| x.id).collect();
     Ok(Json(forgust_db::projects::states(&state.db, &ids).await?))
 }
 

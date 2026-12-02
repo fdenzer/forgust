@@ -146,8 +146,8 @@ pub async fn project_users(e: impl PgExecutor<'_>, project_id: i64, min_level: i
         UserBrief,
         "SELECT u.id, u.username, u.name FROM project_authorizations a JOIN users u ON u.id = a.user_id
          WHERE a.project_id = $1 AND a.access_level >= $2 AND u.state = 'active' AND u.user_type = 'human'
-           AND ($3 = '' OR u.username ILIKE $3 || '%' OR u.name ILIKE '%' || $3 || '%')
-         ORDER BY (u.username ILIKE $3 || '%') DESC, u.username LIMIT $4",
+           AND ($3 = '' OR starts_with(lower(u.username), lower($3)) OR strpos(lower(u.name), lower($3)) > 0)
+         ORDER BY (starts_with(lower(u.username), lower($3))) DESC, u.username LIMIT $4",
         project_id,
         min_level,
         search,
@@ -236,6 +236,21 @@ pub async fn work_mrs(e: impl PgExecutor<'_>, user_id: i64, kind: &str, limit: i
         limit
     )
     .fetch_all(e)
+    .await
+}
+
+/// How many open MRs of one project ask `user_id` for a review they haven't given yet
+/// (still `unreviewed`, or asked again).
+pub async fn pending_reviews(e: impl PgExecutor<'_>, user_id: i64, project_id: i64) -> Result<i64> {
+    sqlx::query_scalar!(
+        r#"SELECT count(*) AS "n!"
+           FROM merge_requests m
+           JOIN merge_request_reviewers rv ON rv.merge_request_id = m.id AND rv.user_id = $1
+           WHERE m.project_id = $2 AND m.state = 'opened' AND rv.state = 'unreviewed'"#,
+        user_id,
+        project_id
+    )
+    .fetch_one(e)
     .await
 }
 

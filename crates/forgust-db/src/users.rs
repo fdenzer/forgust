@@ -213,7 +213,8 @@ pub async fn update_profile(e: impl PgExecutor<'_>, id: i64, name: &str, email: 
 }
 
 /// `match_email` lets the search match email addresses (admins only: otherwise it
-/// would reveal which addresses have accounts).
+/// would reveal which addresses have accounts). The username searched comes first, then
+/// those starting with it, then the others by username.
 pub async fn list(
     e: impl PgExecutor<'_>,
     search: &str,
@@ -227,9 +228,9 @@ pub async fn list(
         "SELECT id, username, email, name, user_type, is_admin, is_external, state, namespace_id, totp_enabled, security_keys_enabled, created_at,
                   email_verified_at, unconfirmed_email, avatar_at
          FROM users
-         WHERE ($1 = '' OR username ILIKE '%' || $1 || '%' OR name ILIKE '%' || $1 || '%' OR ($5 AND email ILIKE '%' || $1 || '%'))
+         WHERE ($1 = '' OR strpos(lower(username), lower($1)) > 0 OR strpos(lower(name), lower($1)) > 0 OR ($5 AND strpos(lower(email), lower($1)) > 0))
            AND ($2 OR user_type = 'human')
-         ORDER BY username LIMIT $3 OFFSET $4",
+         ORDER BY lower(username) = lower($1) DESC, starts_with(lower(username), lower($1)) DESC, username LIMIT $3 OFFSET $4",
         search,
         include_bots,
         limit,

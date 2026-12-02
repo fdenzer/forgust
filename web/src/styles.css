@@ -385,11 +385,10 @@ h3 {
   padding: 0 8px;
   font-size: 12px;
 }
-/* the one main action of a page, a step taller: the buttons of its head, a creation page's
-   submit and its Cancel, Merge. Every other button, Save and a window's included, is the
-   usual size. */
+/* a step taller: a creation page's submit and its Cancel, Merge. Every other button is the
+   usual size: a page head's (New milestone, as New issue at the end of its filter row), Save,
+   a window's. */
 .btn.large,
-.list-head .btn:not(.small),
 .form-actions .btn:not(.small) {
   height: var(--control-h-lg);
   padding: 0 14px;
@@ -533,7 +532,12 @@ input[type="radio"] {
 .dropdown-item {
   padding-left: 10px;
 }
-/* a link in a menu: its highlight shows where the keyboard is, not the links' ring */
+/* a link in a menu is one of its entries: in the text's color, not underlined (the highlight says
+   which); its highlight shows where the keyboard is, not the links' ring */
+a.dropdown-item {
+  color: var(--text);
+  text-decoration: none;
+}
 a.dropdown-item:focus-visible {
   outline: none;
 }
@@ -1084,21 +1088,38 @@ a.milestone-chip:hover {
   font-family: var(--mono);
   font-size: 12px;
 }
-/* "Copy" and "Copied" share one cell: the button is as wide as the longer one
-   and keeps that width (ui.tsx) */
-.copy-label {
+/* something copied (ui.tsx CopyIcon, CopyLabel; Markdown's code blocks below): what the button
+   shows fades into a green check (the copy went well: green is what is fine) for a moment, and
+   back, in one cell, so the button keeps its width */
+.copy-swap {
   display: inline-grid;
+  place-items: center;
 }
-.copy-label > span {
+/* the hidden one also leaves assistive tech once faded (visibility flips at the fade's end when
+   going, at its start when coming): one label is read, "Copy" or "Copied" */
+.copy-swap > * {
   grid-area: 1 / 1;
-  text-align: center;
+  transition:
+    opacity 150ms var(--ease-out),
+    visibility 150ms;
 }
-.copy-label > span:last-child,
-.copy-label[data-copied] > span:first-child {
+.copy-done {
+  color: var(--ok);
+  opacity: 0;
   visibility: hidden;
 }
-.copy-label[data-copied] > span:last-child {
+.copy-swap[data-copied] > .copy-idle {
+  opacity: 0;
+  visibility: hidden;
+}
+.copy-swap[data-copied] > .copy-done {
+  opacity: 1;
   visibility: visible;
+}
+.copy-label > .copy-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .tree-row {
   display: flex;
@@ -1369,18 +1390,29 @@ a.milestone-chip:hover {
   background: var(--bg);
   opacity: 0;
 }
-.markdown .code-copy::before {
+/* its copy sign fades into a green check for a moment, and back, as every copy button's */
+.markdown .code-copy::before,
+.markdown .code-copy::after {
   content: "";
   width: 14px;
   height: 14px;
   background: currentColor;
   mask: var(--icon-copy) center / contain no-repeat;
+  transition: opacity 150ms var(--ease-out);
 }
-.markdown .code-copy.copied {
-  color: var(--ok);
+.markdown .code-copy::after {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  background: var(--ok);
+  mask-image: var(--icon-check);
+  opacity: 0;
 }
 .markdown .code-copy.copied::before {
-  mask-image: var(--icon-check);
+  opacity: 0;
+}
+.markdown .code-copy.copied::after {
+  opacity: 1;
 }
 .markdown .code-block:hover > .code-copy,
 .markdown .code-copy:focus-visible,
@@ -1757,6 +1789,97 @@ a.milestone-chip:hover {
   color: var(--text);
   font-weight: 600;
 }
+/* the project or group you are in, after the logo (TopContext): its tile, the groups it
+   sits in, its name; it opens the switcher. The groups give way first when it is short */
+.top-context {
+  display: inline-flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: var(--control-h-lg);
+  padding: 0 8px 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}
+.top-context:hover,
+.top-context[data-popup-open] {
+  border-color: color-mix(in srgb, var(--border-strong), var(--text-faint) 35%);
+}
+.top-context:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.top-context-tile {
+  display: inline-flex;
+  flex: none;
+  margin-right: 4px;
+}
+.top-context .tile {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+.top-context-ns {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-muted);
+}
+.top-context-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.top-context-chevron {
+  flex: none;
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+/* the admin area's and your settings' card: what you are in, not a switcher */
+.top-context.area,
+.top-context.area:hover {
+  border-color: var(--border-strong);
+  cursor: default;
+}
+.top-context .area-tile {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+.top-context .avatar {
+  width: 22px;
+  height: 22px;
+  font-size: 11px;
+}
+.top-context .short {
+  display: none;
+}
+/* a phone: the card is the tile and the name; what the page is, its own title says */
+@media (max-width: 600px) {
+  .top-context {
+    padding: 0 8px 0 4px;
+  }
+  .top-context-ns,
+  .top-context-chevron,
+  .top-context .long,
+  .topbar:has(.top-context) .breadcrumbs .crumb {
+    display: none;
+  }
+  .top-context .short {
+    display: inline;
+  }
+}
 .search-btn {
   display: inline-flex;
   align-items: center;
@@ -2060,8 +2183,11 @@ kbd {
    from where it is, deeper from the right and back up from the left; a sibling fades */
 .side-level {
   display: flex;
-  flex: none;
+  flex: 1 0 auto;
   flex-direction: column;
+}
+.side-level > .side-items {
+  flex: 1 0 auto;
 }
 .side-level.in-deeper {
   animation: side-in-deeper 200ms var(--ease-out);
@@ -2127,46 +2253,6 @@ kbd {
   flex-direction: column;
   gap: 2px;
 }
-/* sub-entries of the open section */
-.side-sub {
-  display: grid;
-  grid-template-rows: 1fr;
-  /* cancels the list's gap above it: folded, it takes no room at all */
-  margin-top: -2px;
-  transition:
-    grid-template-rows 220ms var(--ease-out),
-    opacity 180ms var(--ease-out);
-}
-@starting-style {
-  .side-sub {
-    grid-template-rows: 0fr;
-    opacity: 0;
-  }
-}
-.side-sub.folded {
-  grid-template-rows: 0fr;
-  opacity: 0;
-  /* on the sidebar's own curve: scrolled down, it goes back to its top in step
-     with the fold, not all at once */
-  transition:
-    grid-template-rows 240ms var(--ease-in-out),
-    opacity 120ms var(--ease-out);
-}
-.side-sub-inner {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-height: 0;
-  overflow: hidden;
-  /* no padding above or below: it would stay when the list folds to nothing */
-  padding-left: 26px;
-}
-.side-sub-inner > :first-child {
-  margin-top: 3px;
-}
-.side-sub-inner > :last-child {
-  margin-bottom: 6px;
-}
 .side-link {
   display: flex;
   align-items: center;
@@ -2201,60 +2287,162 @@ kbd {
 .side-link.active svg {
   color: var(--accent);
 }
-.side-link.sub {
-  min-height: 28px;
-  /* sub-entries fold with their list, not one by one: no clip (it would hide their mark) */
-  clip-path: none;
-  position: relative;
-}
-.side-link.sub.active {
-  background: none;
-  box-shadow: none;
-}
-/* the open sub-entry: a mark under its section's icon */
-.side-link.sub::before {
-  content: "";
-  position: absolute;
-  left: -12px;
-  top: 50%;
-  width: var(--dot);
-  height: var(--dot);
-  margin-top: calc(var(--dot) / -2);
-  border-radius: 50%;
-}
-.side-link.sub.active::before {
-  background: var(--brand);
-}
 .side-link .count {
   min-width: 20px;
   text-align: right;
 }
+/* Back, a menu's first row: a button, its arrow first and its words in the middle, so it
+   reads as the way back rather than as one of the entries; on a light tint, a hover's half,
+   no outline. Folded, the arrow on its tint */
 .side-link.back {
-  margin-bottom: 6px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
+  min-height: var(--control-h);
+  margin-bottom: 8px;
+  background: color-mix(in srgb, var(--side-hover) 55%, transparent);
   font-size: 13px;
+  font-weight: 500;
+  text-align: center;
 }
-.side-context {
+.side-link.back:hover {
+  background: var(--side-hover);
+}
+/* a project's own management (Members, Settings): at the bottom, over Collapse; on a short
+   window, after the other sections. Its rule the menu's width; folded, a short one, as a
+   heading's (.side-heading) */
+.side-push {
+  flex: 1 0 12px;
+}
+.side-bottom {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 8px;
+}
+.side-bottom::before,
+.side-bottom::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  border-top: 1px solid var(--border);
+}
+.side-bottom::before {
+  right: 0;
+  left: 0;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+.side-bottom::after {
+  left: 10px;
+  width: 16px;
+  border-top-color: var(--border-strong);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-bottom::before {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+.sidebar.collapsed .side-bottom::after {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* a section's own pages (a sub-menu) under its name, and the admin area's first heading:
+   right under Back */
+.side-items > .side-group:first-child {
+  margin-top: 0;
+}
+/* what matters on an entry now (useSideNotes): a short line under its name; on the folded
+   rail it folds away and a dot on the icon says it, in the note's tone (blue: to know) */
+.side-link.has-note {
+  position: relative;
+}
+.side-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 4px 0;
+  overflow: hidden;
+  transition: padding 240ms var(--ease-in-out);
+}
+.side-text > .side-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.side-note {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  color: var(--text);
-  font-weight: 600;
-  margin: 6px 0 10px;
-  border: 1px solid var(--side-active-ring);
-  border-radius: var(--radius-lg);
-  background: var(--bg);
-  font-family: var(--display);
-  font-size: 15px;
-  letter-spacing: -0.01em;
-  width: 100%;
-  /* the sidebar scrolls instead: folded, it hides its overflow, and that would let
-     it shrink while the list under it still overflows (it jumped as it folded) */
-  flex-shrink: 0;
-  transition: background-color 160ms ease, border-color 160ms ease, width 0s;
+  gap: 5px;
+  max-height: 16px;
+  color: var(--text-faint);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 16px;
+  transition:
+    opacity 180ms var(--ease-out) 60ms,
+    max-height 240ms var(--ease-in-out);
 }
-.side-context:hover {
-  text-decoration: none;
+.side-note .dot.danger,
+.side-dot.danger,
+.bar-dot.danger {
+  color: var(--danger);
+}
+.side-note .dot.warn,
+.side-dot.warn,
+.bar-dot.warn {
+  color: var(--warn);
+}
+.side-dot.info,
+.bar-dot.info {
+  color: var(--info);
+}
+.side-dot {
+  position: absolute;
+  top: 6px;
+  left: 21px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg-side);
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+/* folded, the name and the note give way to the entry's 32 px: 5.5 px above and under the name,
+   as when it has no note, so the entry closes (and opens again) over the fold's whole 240 ms,
+   not in its last frames */
+.sidebar.collapsed .side-text {
+  padding: 5.5px 0;
+}
+.sidebar.collapsed .side-note {
+  max-height: 0;
+}
+.sidebar.collapsed .side-dot {
+  opacity: 1;
+  transition: opacity 180ms var(--ease-out) 60ms;
+}
+/* a note that comes while its entry shows (`note-in`, useNoteMotion in Shell.tsx): its entry
+   opens to it from its usual 32 px (the name in the middle, where it was, 5.5 px above and under
+   it), so it grows from the first frame; the line fades in once it is nearly open (its delay,
+   below): the entries under it move down with it, not in one jump. A note there when its entry
+   came (a menu that slides in) is part of it, and does not come in again. A count that comes
+   after its entry fades in. */
+@media (prefers-reduced-motion: no-preference) {
+  @starting-style {
+    .side-link.note-in .side-text {
+      padding: 5.5px 0;
+    }
+    .side-link.note-in .side-note {
+      max-height: 0;
+    }
+  }
+}
+@starting-style {
+  .side-link.note-in .side-note,
+  .side-link.note-in .side-dot,
+  .side-label.count {
+    opacity: 0;
+  }
 }
 /* folded: each entry becomes a square around its icon, the labels fade */
 .sidebar.collapsed .side-link {
@@ -2266,19 +2454,6 @@ kbd {
 .sidebar.collapsed .side-link.active {
   box-shadow: none;
 }
-.sidebar.collapsed .side-context {
-  width: 44px;
-  overflow: hidden;
-  border-color: transparent;
-  background: none;
-  transition: background-color 160ms ease, border-color 160ms ease, width 0s linear 240ms;
-}
-.side-context .tile {
-  transition: transform 240ms var(--ease-in-out);
-}
-.sidebar.collapsed .side-context .tile {
-  transform: translateX(-8px);
-}
 /* one line, folded too: there each entry is a 36px square, and a label that
    wraps in it makes its entry taller than the others */
 .side-label {
@@ -2289,16 +2464,45 @@ kbd {
   text-overflow: ellipsis;
 }
 .side-label,
-.side-context-text,
 .side-version {
   transition: opacity 180ms var(--ease-out) 60ms;
 }
 .sidebar.collapsed .side-label,
-.sidebar.collapsed .side-context-text,
 .sidebar.collapsed .side-version {
   opacity: 0;
   transition-duration: 120ms;
   transition-delay: 0ms;
+}
+/* a note's line also opens and closes (max-height): the labels' rule above would leave it
+   only its fade, so it comes in all at once */
+.side-label.side-note {
+  transition:
+    opacity 160ms var(--ease-out) 140ms,
+    max-height 240ms var(--ease-in-out);
+}
+.sidebar.collapsed .side-label.side-note {
+  transition:
+    opacity 120ms var(--ease-out),
+    max-height 240ms var(--ease-in-out);
+}
+/* a note that goes (`note-out`): its line fades, then its entry closes to its 32 px, where the name
+   sits alone, so nothing moves when the note leaves the page (NOTE_OUT_MS) */
+.side-link.note-out .side-note,
+.side-link.note-out .side-dot {
+  opacity: 0;
+  transition: opacity 120ms var(--ease-out);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .side-link.note-out .side-text {
+    padding: 5.5px 0;
+    transition-delay: 60ms;
+  }
+  .side-link.note-out .side-note {
+    max-height: 0;
+    transition:
+      opacity 120ms var(--ease-out),
+      max-height 240ms var(--ease-in-out) 60ms;
+  }
 }
 .collapse-btn {
   margin-top: 8px;
@@ -2366,12 +2570,6 @@ kbd {
   height: 56px;
   border-radius: 12px;
   font-size: 28px;
-}
-.side-context .tile {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
-  font-size: 15px;
 }
 .page-head {
   padding-bottom: 14px;
@@ -2462,52 +2660,212 @@ kbd {
   }
 }
 
-/* the admin area: its pages are in the sidebar; the page names where it is */
-.admin-head {
-  margin-bottom: 22px;
+/* ---- a project's sections in a bar at the bottom of a small screen (BottomBar). What
+   sits at the bottom of the page (its last rows, the toasts, a diff's scrollbar, the web
+   IDE) keeps above it with --bottom-bar-space, set only while the bar is there */
+
+.bottom-bar {
+  display: none;
 }
-/* the admin area's and your settings' titles, as every list page's (24 px) */
-.admin-head h1 {
-  margin: 2px 0 0;
-  font-size: 24px;
+.main {
+  padding-bottom: var(--bottom-bar-space, 0px);
 }
-/* the project card at the top of the sidebar: name, then where it lives */
-.side-context-text {
+@media (max-width: 900px) {
+  :root:has(.bottom-bar) {
+    --bottom-bar-space: calc(88px + env(safe-area-inset-bottom));
+  }
+  .bottom-bar {
+    position: fixed;
+    right: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom));
+    left: 12px;
+    /* under the scrim: the open menu dims it */
+    z-index: 14;
+    display: flex;
+    gap: 2px;
+    max-width: 520px;
+    margin: 0 auto;
+    padding: 6px;
+    border: 1px solid var(--border-strong);
+    border-radius: 22px;
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+  }
+}
+.bottom-bar-item {
   display: flex;
+  flex: 1 1 0;
   flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
   min-width: 0;
-  line-height: 1.2;
-}
-.side-context-ns {
-  color: var(--text-faint);
-  font-family: var(--sans);
-  font-size: 12px;
-  font-weight: 500;
-  letter-spacing: 0;
-}
-/* the card opens the switcher (ContextSwitcher): a button, its chevron on the right */
-.side-context.switcher {
-  appearance: none;
-  cursor: pointer;
-  text-align: left;
-}
-.sidebar:not(.collapsed) .side-context.switcher:hover,
-.sidebar:not(.collapsed) .side-context.switcher[data-popup-open] {
-  border-color: var(--border-strong);
-}
-.side-context .side-context-text {
-  flex: 1;
-}
-.side-context-chevron {
-  flex: none;
-  color: var(--text-faint);
-  transition: color 120ms ease;
-}
-.side-context.switcher:hover .side-context-chevron,
-.side-context.switcher[data-popup-open] .side-context-chevron {
+  min-height: 50px;
+  padding: 4px 2px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
   color: var(--text-muted);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
 }
-/* the switcher's menu: the main menu, the groups above, recent projects, the search */
+.bottom-bar-item:hover {
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .bottom-bar-item:hover {
+    background: var(--bg-hover);
+    color: var(--text);
+  }
+}
+.bottom-bar-item svg {
+  flex: none;
+  width: 20px;
+  height: 20px;
+}
+/* the icon, and a section's note as a dot on its top right corner, ringed in what is behind */
+.bottom-bar-icon {
+  position: relative;
+  display: inline-flex;
+}
+.bar-dot {
+  position: absolute;
+  top: -2px;
+  right: -4px;
+  width: var(--dot);
+  height: var(--dot);
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px var(--bg);
+}
+.bottom-bar-item.active .bar-dot {
+  box-shadow: 0 0 0 2px var(--bg-side);
+}
+@media (hover: hover) {
+  .bottom-bar-item:hover .bar-dot {
+    box-shadow: 0 0 0 2px var(--bg-hover);
+  }
+}
+.bottom-bar-item.active {
+  background: var(--bg-side);
+  color: var(--text);
+  font-weight: 600;
+}
+.bottom-bar-item.active svg {
+  color: var(--accent);
+}
+.bottom-bar-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.bottom-bar-label {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+/* More's sheet, under the bar, which stays above it: the other sections. It slides up as the
+   drawer slides in, with its curve and time; the page under it dims */
+.more-scrim,
+.more-sheet {
+  display: none;
+}
+@media (max-width: 900px) {
+  .more-scrim {
+    display: block;
+    position: fixed;
+    inset: var(--topbar-h) 0 0 0;
+    z-index: 12;
+    background: rgba(0, 0, 0, 0.3);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 320ms var(--ease-drawer);
+  }
+  .more-scrim.open {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .more-sheet {
+    display: flex;
+    flex-direction: column;
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 13;
+    max-height: calc(100dvh - var(--topbar-h) - 24px);
+    overflow-y: auto;
+    padding: 10px 12px calc(var(--bottom-bar-space, 88px) + 8px);
+    border-radius: 20px 20px 0 0;
+    background: var(--bg);
+    box-shadow: var(--shadow-pop);
+    transform: translateY(100%);
+    visibility: hidden;
+    transition:
+      transform 320ms var(--ease-drawer),
+      visibility 0s linear 320ms;
+  }
+  .more-sheet.open {
+    transform: none;
+    visibility: visible;
+    transition: transform 320ms var(--ease-drawer);
+  }
+  .more-sheet-grip {
+    align-self: center;
+    flex: none;
+    width: 40px;
+    height: 5px;
+    margin: 2px 0 10px;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+  .more-sheet-title {
+    margin: 0 10px 6px;
+    color: var(--text-faint);
+    font-size: 12px;
+    font-weight: 600;
+  }
+  .more-sheet .side-link {
+    min-height: 48px;
+    font-size: 15px;
+  }
+  /* before the project's own management (Members, Settings) */
+  .more-sheet-rule {
+    flex: none;
+    height: 1px;
+    margin: 6px 10px;
+    background: var(--border);
+  }
+  .bottom-bar-item[aria-expanded="true"] {
+    background: var(--bg-side);
+    color: var(--text);
+    font-weight: 600;
+  }
+}
+@media (max-width: 900px) and (prefers-reduced-motion: reduce) {
+  .more-scrim,
+  .more-sheet,
+  .more-sheet.open {
+    transition: none;
+  }
+}
+
+/* read by assistive tech, not shown: a page's title that the frame already shows (ListHead) */
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* the switcher's menu (the top bar's card): home, the groups above, recent projects, the search */
 .switcher-menu {
   min-width: 240px;
   max-width: 300px;
@@ -2530,33 +2888,6 @@ kbd {
 }
 .switcher-menu kbd {
   margin-left: auto;
-}
-/* the admin area's and your settings' card: what you are in, not a switcher */
-.side-context.area {
-  cursor: default;
-}
-.side-context .area-tile {
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-}
-.side-context .avatar {
-  flex: none;
-  width: 30px;
-  height: 30px;
-  font-size: 14px;
-  transition: transform 240ms var(--ease-in-out);
-}
-.sidebar.collapsed .side-context .avatar {
-  transform: translateX(-8px);
-}
-/* what the card is (a project, an organization…): above its name */
-.side-context-kind {
-  margin-bottom: 1px;
-  color: var(--text-faint);
-  font-family: var(--sans);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0;
 }
 /* what to do about the checks: its own card under them */
 .readiness > .merge-box {
@@ -2842,7 +3173,8 @@ kbd {
 .toasts {
   position: fixed;
   right: 16px;
-  bottom: 16px;
+  /* above a phone's bottom bar (BottomBar) */
+  bottom: calc(16px + var(--bottom-bar-space, 0px));
   z-index: 200;
   display: flex;
   flex-direction: column;
@@ -3066,6 +3398,10 @@ kbd {
   align-items: center;
   gap: 8px;
 }
+/* a long branch name breaks inside the card rather than running out of it */
+.repo-about code {
+  overflow-wrap: anywhere;
+}
 .repo-about li a {
   color: var(--text-muted);
 }
@@ -3077,44 +3413,58 @@ kbd {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+  /* its words go by its own width, which the window, the sidebar and the About column all set */
+  container-type: inline-size;
+}
+/* the branch picker gives way before the buttons do: counted at 112 px when the line is laid out
+   (a commit's 8 first characters fit), it then takes what its ref's name needs, 240 px at most,
+   and ends in "…" past that (the whole name in its tooltip and its list) */
+.select.ref-picker {
+  flex: 4 1 112px;
+  width: auto;
+  max-width: max-content;
+}
+.select.ref-picker .select-value {
+  max-width: 220px;
+}
+/* a folder's or a file's path takes what it needs of what the line leaves (counted at 120 px):
+   a long one goes on two lines in its place rather than pushing the buttons under it */
+.repo-toolbar > .crumbs {
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: max-content;
+}
+/* the Smart View's block likewise: counted at 64 px, it takes what its name and its people need
+   when there is room, and ends in "…" when there is not (its tooltip says all) */
+.repo-toolbar > .block-chip {
+  flex: 4 1 64px;
+  max-width: max-content;
 }
 /* the files, or a file's last commit, close under it: 8 px, as between its buttons, where the
    page's stack puts 16 */
 .stack > .repo-toolbar + .file-table {
   margin-top: -8px;
 }
-.ref-counts {
-  display: inline-flex;
-  gap: 8px;
-  padding: 0;
-}
-.ref-counts a {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text-muted);
-  height: var(--control-h);
-  padding: 0 10px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--bg);
-}
-.ref-counts a:hover {
-  background: var(--bg-hover);
-  text-decoration: none;
-}
-.ref-counts strong {
-  color: var(--text);
-}
 .repo-toolbar kbd {
   margin-left: 2px;
 }
-/* under 1,360 px "Go to file" and "New file" are their icons (and tooltips): the toolbar keeps
-   one line beside the About column */
-@media (max-width: 1360px) {
-  .repo-wide-only {
+/* the toolbar keeps one line: under 820 px "Go to file" and "Edit" are their icons (and
+   tooltips) and a block chip its name (who to ask is in its tooltip). By the toolbar's own
+   width, not the window's: at 1,366 px the window was past the old 1,360 px line and the
+   toolbar, 762 px beside the About column, went on two */
+@container (width < 820px) {
+  .repo-wide-only,
+  .block-chip-who {
     display: none;
   }
+}
+/* Edit: the web IDE, what it is on the right; then the editors on your computer */
+.edit-menu {
+  min-width: 260px;
+}
+.edit-menu .select-hint {
+  margin-left: auto;
+  padding-left: 16px;
 }
 .file-table {
   border-radius: var(--radius-lg);
@@ -3184,11 +3534,13 @@ kbd {
 }
 .languages ul {
   display: flex;
+  flex-direction: column;
   flex-wrap: wrap;
   gap: 6px 14px;
   margin: 10px 0 0;
   padding: 0;
   list-style: none;
+  color: var(--text-muted);
   font-size: 12.5px;
 }
 .languages li {
@@ -3253,9 +3605,179 @@ kbd {
 .clone-row > span {
   flex: 1;
 }
-/* five editors do not fit beside the label: it takes its own line */
-.clone-editors > span {
-  flex-basis: 100%;
+.clone-editors {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.clone-editor-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+}
+.clone-editor-grid > .btn {
+  justify-content: flex-start;
+  gap: 8px;
+}
+/* a project's star (its count is a counter, above): once given, the star is filled in orange,
+   what the person selected; the button stays as it was */
+.star-btn.on svg {
+  color: var(--accent);
+  fill: currentColor;
+}
+/* the Overview's glance at the code (Overview.tsx, CodeGlance): what the project looks like, its
+   branch's last commit on one line, then the root's folders and files by name, top to bottom as
+   in Files */
+.code-glance .card-head {
+  gap: 8px;
+}
+.code-glance-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.code-glance-commit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 13px;
+}
+.code-glance-commit .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+.code-glance-commit a {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.code-glance-commit a:hover {
+  color: var(--accent);
+}
+.code-glance-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.code-glance-list > li + li {
+  border-top: 1px solid var(--border);
+}
+.code-glance-list a,
+.code-glance-list > li > span {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  height: 32px;
+  padding: 0 14px;
+  color: var(--text);
+}
+.code-glance-list a:hover {
+  background: var(--row-hover);
+  color: var(--accent);
+}
+.code-glance-list svg {
+  flex: none;
+}
+.code-glance-list svg:not(.ic-folder) {
+  color: var(--text-faint);
+}
+/* a project's Overview: its README, and beside it where it is, About and the languages */
+.overview-side {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+/* a decision as a row (the Overview's For you, after the first): its icon, red when it failed */
+.decision-row .row-icon {
+  color: var(--text-muted);
+}
+.decision-row .row-icon.late {
+  color: var(--danger);
+}
+.decision-row .btn {
+  flex: none;
+}
+/* who has been working on it lately: people per week, how many commits, the most active */
+.activity-card h2 {
+  margin: 0 0 12px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.activity-card p {
+  margin: 10px 0 0;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.activity-people {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.activity-card .card-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+/* while the commits are counted, the card keeps about the height it will have: the chart, its
+   sentence and the people (measured 258 to 295 px counted; 272 counting) */
+.activity-wait {
+  min-height: 181px;
+}
+/* where it is: a row for the pipeline, the latest release and the next milestone */
+.where-card h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.where-card ul {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
+.where-card li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.where-card li > svg {
+  flex: none;
+  margin-top: 2px;
+}
+.where-card li > div {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.where-card li strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.where-card .ms-bar {
+  flex: none;
+  width: 160px;
+  margin-top: 6px;
 }
 @media (max-width: 900px) {
   .repo-layout {
@@ -3263,6 +3785,34 @@ kbd {
   }
   .repo-about {
     order: -1;
+  }
+  /* on a phone, in one column: what waits on you, where the project is, the README, then About
+     and the languages, which come late, where they push nothing down */
+  .repo-layout.overview {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 28px;
+  }
+  .overview > .repo-main,
+  .overview-side {
+    display: contents;
+  }
+  .overview .where-card {
+    order: 1;
+  }
+  .overview .code-glance,
+  .overview .readme {
+    order: 2;
+  }
+  .overview .activity-card {
+    order: 3;
+  }
+  .overview .repo-about {
+    order: 4;
+  }
+  .overview .languages {
+    order: 5;
   }
 }
 
@@ -3548,7 +4098,8 @@ kbd {
 }
 .hscroll {
   position: sticky;
-  bottom: 0;
+  /* above a phone's bottom bar (BottomBar) */
+  bottom: var(--bottom-bar-space, 0px);
   z-index: 3;
   height: 14px;
   box-sizing: border-box;
@@ -3734,7 +4285,8 @@ kbd {
    counts (tabs, the sidebar, section titles); unread is the one counter in color */
 .tab-count,
 .section-count,
-.side-link .count {
+.side-link .count,
+.star-count {
   color: var(--text-faint);
   font: 500 12px/1 var(--sans);
   font-variant-numeric: tabular-nums;
@@ -4066,7 +4618,7 @@ kbd {
 .fact {
   display: flex;
   gap: 12px;
-  align-items: flex-start;
+  align-items: baseline;
   padding: 10px 0;
   border-bottom: 1px solid var(--border);
 }
@@ -4075,7 +4627,6 @@ kbd {
 }
 .fact .fact-label {
   flex: 0 0 84px;
-  padding-top: 3px;
 }
 /* the value takes the rest of the row and never more: what is too long shortens or wraps */
 .fact-value {
@@ -5573,15 +6124,28 @@ a.status-badge:hover {
 
 /* a folder, a file or its blame with the project's files beside them (pages/project/FileTree.tsx);
    on a screen too narrow for both, the files go */
+/* on a big screen the code stays in the middle, as wide as a page's, the files in the room on its
+   left: the page is wider by twice the tree, the code grows first (to a page's width), then the
+   last column, the tree's twin, takes what is left. Narrower, that column is empty and the code
+   takes the rest, as before */
+.page.page-code {
+  max-width: 1740px;
+}
 .code-layout {
   display: grid;
-  grid-template-columns: 250px minmax(0, 1fr);
+  grid-template-columns: 250px minmax(0, 1160px) minmax(0, 1fr);
   gap: 20px;
   align-items: start;
 }
 .code-layout.tree-hidden {
-  grid-template-columns: 30px minmax(0, 1fr);
+  grid-template-columns: 30px minmax(0, 1fr) 30px;
   gap: 12px;
+}
+@media (max-width: 1199px) {
+  .code-layout:not(.tree-hidden):not(.no-tree) {
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 16px;
+  }
 }
 .code-layout.no-tree {
   display: block;
@@ -5600,14 +6164,18 @@ a.status-badge:hover {
   border: 0;
   background: none;
 }
+/* the branch heads the tree, then the search and the fold: a file has no toolbar above it */
 .ft-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  padding: 4px 4px 4px 12px;
+  gap: 2px;
+  padding: 6px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
-  font-weight: 600;
+}
+.ft-head .select.ref-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+  margin-right: auto;
 }
 .ft-items {
   overflow-y: auto;
@@ -5670,15 +6238,6 @@ a.status-badge:hover {
   color: var(--text-faint);
   font-size: 12.5px;
 }
-@media (max-width: 1199px) {
-  .code-layout,
-  .code-layout.tree-hidden {
-    display: block;
-  }
-  .file-tree {
-    display: none;
-  }
-}
 /* a file's header stays in view while the file is read (on a phone it wraps: it scrolls away) */
 .blob-head {
   position: sticky;
@@ -5710,6 +6269,12 @@ a.status-badge:hover {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+.blob-meta {
+  align-items: center;
+}
+.blob-copy-path {
+  margin-left: 2px;
+}
 .blob-meta > * + span::before {
   content: "·";
   margin: 0 6px;
@@ -5720,6 +6285,414 @@ a.status-badge:hover {
 }
 .blob .code {
   padding: 6px 0;
+}
+
+/* ---- the files as one tree (Code.tsx, FolderView): on a folder the tree is the page */
+
+/* its toolbar (the branch, the folder's path and History, the search, Edit, Clone) stays under
+   the top bar while the tree goes by; its own padding hides the rows passing under it. On a
+   phone it scrolls away, as a file's head does */
+.files-bar {
+  position: sticky;
+  top: var(--topbar-h);
+  z-index: 4;
+  margin: -10px 0 -8px;
+  padding: 10px 0 8px;
+  background: var(--bg-page);
+}
+@media (max-width: 700px) {
+  .files-bar {
+    position: static;
+  }
+}
+/* the folder shown: its path, its History and its Smart View block, as wide as they need of what
+   the line leaves; on a phone, a line of their own under the tools */
+.repo-where {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  flex: 1 1 120px;
+  min-width: 0;
+  max-width: max-content;
+}
+.repo-where > .crumbs {
+  min-width: 0;
+}
+.repo-where > .block-chip {
+  flex: 4 1 64px;
+  max-width: max-content;
+}
+@container (width < 560px) {
+  .repo-where {
+    order: 9;
+    flex-basis: 100%;
+    max-width: none;
+  }
+}
+/* the project's one search, beside its files: a field that opens the file finder (t), which
+   finds a file or the code; an icon where room is short (the tree's head, a file's toolbar, a
+   phone) */
+.files-search {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 220px;
+  min-width: 0;
+  height: var(--control-h);
+  padding: 0 6px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+.files-search:hover {
+  border-color: color-mix(in srgb, var(--border-strong), var(--text-faint) 35%);
+  color: var(--text-muted);
+}
+.files-search svg {
+  flex: none;
+}
+.files-search-label {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+}
+.files-search.icon {
+  flex: none;
+  width: var(--control-h);
+  padding: 0;
+  justify-content: center;
+  border-color: transparent;
+  background: none;
+  color: var(--text-muted);
+}
+.files-search.icon:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+.files-search.icon .files-search-label,
+.files-search.icon kbd {
+  display: none;
+}
+@container (width < 560px) {
+  .files-search {
+    flex: none;
+    width: var(--control-h);
+    padding: 0;
+    justify-content: center;
+    border-color: transparent;
+    background: none;
+    color: var(--text-muted);
+  }
+  .files-search .files-search-label,
+  .files-search kbd {
+    display: none;
+  }
+}
+/* each entry: its depth, its arrow (a folder opens in place), its name, then what last changed
+   it, who and when; the depth comes off the name's column, so the others stay aligned */
+.files-tree .tree-row {
+  padding-left: 10px;
+  scroll-margin-top: calc(var(--topbar-h) + 48px);
+  scroll-margin-bottom: var(--bottom-bar-space, 0px);
+}
+.tree-indent {
+  flex: none;
+  width: calc(var(--depth, 0) * 20px - 10px);
+}
+.tree-chev {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-faint);
+  cursor: pointer;
+}
+.tree-chev:hover {
+  color: var(--text);
+}
+.files-tree .tree-name {
+  flex: 0 0 calc(34% - var(--depth, 0) * 20px);
+  min-width: 0;
+}
+.tree-who {
+  display: inline-flex;
+  flex: none;
+  justify-content: center;
+  width: 22px;
+}
+.tree-who .avatar {
+  width: 20px;
+  height: 20px;
+  font-size: 10px;
+}
+/* the folder shown, in the color of what is current */
+.files-tree .tree-row[aria-current="page"] {
+  background: var(--accent-soft);
+}
+.files-tree .tree-row[aria-current="page"] .tree-name {
+  font-weight: 600;
+}
+.tree-note {
+  color: var(--text-faint);
+  font-size: 12.5px;
+}
+/* when, in words; in a few letters on a phone */
+.age-short {
+  display: none;
+}
+@media (max-width: 700px) {
+  .age-long {
+    display: none;
+  }
+  .age-short {
+    display: inline;
+  }
+  .tree-who {
+    display: none;
+  }
+  .files-tree .tree-name {
+    flex: 1 1 auto;
+  }
+  .files-tree .tree-time {
+    min-width: 0;
+  }
+  /* the branch's last commit: who, what, its sha (its signature is on the commit's page) */
+  .files-tree .last-commit .sig-badge {
+    display: none;
+  }
+}
+
+/* a folder beside the tree: nothing to read until a file is picked in it (Code.tsx, FolderAside) */
+.files-pick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 220px;
+  padding: 40px 24px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.files-pick > svg {
+  color: var(--text-faint);
+}
+.files-pick p {
+  margin: 0;
+}
+/* the bar above a folder's view: its name and History on the left, Edit and Clone on the right */
+.files-band-folder {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.files-band-folder > svg {
+  flex: none;
+  color: var(--accent);
+}
+.files-band-folder > strong {
+  min-width: 0;
+  font-weight: 600;
+}
+
+/* ---- a file's page: one head (Code | Blame, its name, Raw and History), its last commit, its
+   lines */
+.blob-tools,
+.blob-view-tools {
+  display: contents;
+}
+.blob-break,
+.blob-more {
+  display: none;
+}
+/* the head keeps one line: its name ends in "…" before anything goes under it, and where the card
+   is too narrow for its icons (the tree beside it on a laptop), they wait under ⋯ as on a phone */
+.card.blob {
+  container: blob / inline-size;
+}
+@container blob (width >= 620px) {
+  .blob-head {
+    flex-wrap: nowrap;
+  }
+  .blob-head > .blob-meta {
+    flex: 0 1 auto;
+    flex-wrap: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  .blob-meta > span {
+    flex: none;
+  }
+  .blob-head > :not(.blob-meta, .spacer) {
+    flex-shrink: 0;
+  }
+}
+@container blob (width < 860px) {
+  .blob-head:not([data-views="3"]) > .blob-tools {
+    display: none;
+  }
+  .blob-head:not([data-views="3"]) > .blob-more {
+    display: inline-flex;
+  }
+}
+@container blob (width < 960px) {
+  .blob-head[data-views="3"] > .blob-tools {
+    display: none;
+  }
+  .blob-head[data-views="3"] > .blob-more {
+    display: inline-flex;
+  }
+}
+/* a narrow card (a phone, or beside the tree on a small screen): its name and how long it is,
+   then a second line, Code | Blame, Raw and History, the rest under ⋯ */
+@container blob (width < 620px) {
+  /* the second line's own margin makes the gap: the break between them is a line of its own */
+  .blob-head {
+    row-gap: 0;
+  }
+  .blob-head > .segmented,
+  .blob-head > .btn-group,
+  .blob-head > .blob-more {
+    margin-top: 10px;
+  }
+  .blob-head > .blob-meta {
+    order: 1;
+    min-width: 0;
+  }
+  .blob-head > .badge,
+  .blob-head > .block-chip {
+    order: 2;
+  }
+  .blob-head > .spacer {
+    order: 3;
+  }
+  .blob-head > .blob-view-tools {
+    display: inline-flex;
+    order: 4;
+    gap: 8px;
+  }
+  .blob-head > .blob-break {
+    display: block;
+    order: 5;
+    flex-basis: 100%;
+    height: 0;
+  }
+  .blob-head > .segmented {
+    order: 6;
+  }
+  .blob-head > .btn-group {
+    order: 7;
+  }
+  .blob-head > .blob-tools {
+    display: none;
+  }
+  .blob-head > .blob-more {
+    display: inline-flex;
+    order: 9;
+    margin-left: auto;
+  }
+}
+/* its last commit, inside its card: who, what, its signature, its sha, when; on a phone who and
+   when, then what */
+.blob-commit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 13.5px;
+}
+.blob-commit-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--text-muted);
+}
+.blob-commit-msg:hover {
+  color: var(--accent);
+}
+@container blob (width < 620px) {
+  .blob-commit {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .blob-commit-msg {
+    order: 9;
+    flex-basis: 100%;
+    padding-left: 34px;
+  }
+  .blob-commit-far {
+    display: none;
+  }
+}
+/* its blame: who last changed each run of lines, when and why (a narrow card: who and when;
+   BlameLines reads the same 640 px) */
+.blame-gut {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  border-right: 1px solid var(--border);
+  color: var(--text-muted);
+  font: 12px/20px var(--sans);
+  white-space: nowrap;
+  overflow: hidden;
+}
+.blame-gut.start {
+  box-shadow: inset 0 1px 0 var(--border);
+}
+.blame-gut .avatar {
+  width: 16px;
+  height: 16px;
+  font-size: 9px;
+}
+.blame-when {
+  flex: none;
+  width: 40px;
+  color: var(--text-faint);
+}
+.blame-sub {
+  min-width: 0;
+  color: var(--text-muted);
+}
+.blame-sub:hover {
+  color: var(--accent);
+}
+@container blob (width < 640px) {
+  .blame-gut {
+    padding: 0 8px;
+  }
+  .blame-sub {
+    display: none;
+  }
+}
+/* a path on a phone: its last two names, after "…" (the folder above them) */
+.crumb-more {
+  display: none;
+}
+@media (max-width: 700px) {
+  .crumbs .crumb-far {
+    display: none;
+  }
+  .crumbs .crumb-more {
+    display: inline;
+  }
 }
 .btn-group {
   display: inline-flex;
@@ -5751,7 +6724,7 @@ a.status-badge:hover {
 }
 .diff-sticky-bottom {
   position: sticky;
-  bottom: 0;
+  bottom: var(--bottom-bar-space, 0px);
   z-index: 5;
   height: 0;
 }
@@ -5812,6 +6785,11 @@ a.status-badge:hover {
 .list-toolbar.plain .search-field {
   margin: 0;
   width: min(100%, 360px);
+}
+/* a list's main action, the menu naming the page: at the end of its filter row (useNamed),
+   with the search (in .toolbar-end), the height of the controls beside it */
+.list-toolbar.plain > .search-field + .btn {
+  margin-left: auto;
 }
 .tabs.filter-tabs {
   gap: 20px;
@@ -5994,6 +6972,33 @@ a.row-title:hover,
   align-self: flex-start;
   margin-top: 1px;
 }
+.commit-row-end {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 12px;
+}
+/* a list of commits lays its rows out by its own width, which the window, the sidebar and a
+   merge request's column set */
+.commit-list {
+  container: commits / inline-size;
+}
+/* narrow (a phone): the signature, the pipeline, the sha and its buttons, 280 px with all four,
+   go on a line of their own under who committed, on the right as when wide, and the title has
+   the row's width. The line takes the avatar's column too: all four fit from a 360 px phone */
+@container commits (width < 600px) {
+  .commit-list > .item.commit-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+  }
+  .commit-row-end {
+    grid-column: 1 / -1;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 4px;
+  }
+}
 .sha-copy {
   display: inline-flex;
   align-items: center;
@@ -6002,18 +7007,6 @@ a.row-title:hover,
 .sha-copy .icon-btn {
   width: 26px;
   height: 26px;
-}
-/* the check after a copy comes in: the click did something */
-.copied-icon {
-  transition:
-    opacity 150ms var(--ease-out),
-    transform 150ms var(--ease-out);
-}
-@starting-style {
-  .copied-icon {
-    opacity: 0;
-    transform: scale(0.8);
-  }
 }
 .pager {
   display: flex;
@@ -6091,8 +7084,30 @@ a.row-title:hover,
 .ref-ci {
   display: inline-flex;
   flex: none;
+  align-items: center;
   justify-content: center;
   width: 18px;
+}
+.ref-ci > a {
+  display: inline-flex;
+}
+/* the branch or tag icon on the name's line, not above it */
+.ref-row > .row-icon {
+  align-self: center;
+  margin-top: 0;
+}
+/* the default branch and what is protected, read at a glance: the marks in the text's color,
+   the default branch's name in bold (still an attribute's grey outline, no color) */
+.pill.ref-mark {
+  border-color: var(--text-faint);
+  color: var(--text);
+  font-weight: 600;
+}
+.ref-default .ref-name {
+  font-weight: 700;
+}
+.ref-default > .row-icon {
+  color: var(--text);
 }
 .ref-mr {
   display: inline-flex;
@@ -6105,15 +7120,18 @@ a.row-title:hover,
   gap: 4px;
   font-size: 13px;
 }
-/* every cell is there in every row, empty or not, so the columns line up */
+/* every cell is there in every row, empty or not, so the columns line up; an empty slot
+   keeps a button's height, so a row without Compare or Delete is as tall as the others */
 .ref-cells {
   display: contents;
 }
 .ref-slot {
   display: inline-flex;
   flex: none;
+  align-items: center;
   justify-content: center;
   width: var(--control-h);
+  height: var(--control-h);
 }
 .ref-release {
   display: inline-flex;
@@ -6230,12 +7248,14 @@ a.row-title:hover,
   padding: 20px 0;
   border-top: 1px solid var(--border);
 }
-/* a field is as wide as what it holds (a name, a path, a choice), not the whole column */
-.settings-body :is(label, div).field > :is(input:not([type="checkbox"]):not([type="radio"]), .select, .password-input) {
+/* a field is as wide as what it holds (a name, a path, a choice), not the whole column; a
+   number, less (the rule below: this one, more specific, took it too) */
+.settings-body :is(label, div).field > :is(input:not([type="checkbox"]):not([type="radio"]):not([type="number"]), .select, .password-input) {
   max-width: 440px;
 }
 .settings-body :is(label, div).field > input[type="number"] {
-  max-width: 160px;
+  width: 160px;
+  max-width: 100%;
 }
 .settings-page > .list-head + .settings-section,
 .settings-page > .error + .settings-section,
@@ -7669,7 +8689,7 @@ a.item.import-row:hover {
   display: flex;
   flex-direction: column;
   max-width: none;
-  height: calc(100dvh - var(--topbar-h));
+  height: calc(100dvh - var(--topbar-h) - var(--bottom-bar-space, 0px));
   padding: 0;
 }
 .page-ide > .banner {
@@ -8549,14 +9569,7 @@ button.test-case-row:hover {
      the tip as wide as its longest word, near the edge of the screen too */
   overflow-wrap: break-word;
   pointer-events: none;
-  transform: translateX(-50%);
   box-shadow: var(--shadow);
-}
-.tip.above {
-  transform: translate(-50%, -100%);
-}
-.tip.right {
-  transform: translateY(-50%);
 }
 .hover-card-status {
   display: inline-flex;
@@ -9076,14 +10089,6 @@ a.chart-timeline-mark:focus-visible {
     flex: 1;
   }
 }
-/* starts small, so the toolbar stays on one line, and grows into the room left
-   ("Search this folder…" whole when there is room) */
-.repo-code-search {
-  flex: 1 1 100px;
-  width: auto;
-  min-width: 110px;
-  max-width: 200px;
-}
 
 /* a select box with a filter (Combobox): the filter stays, the list scrolls */
 .select-menu.combo {
@@ -9109,15 +10114,34 @@ a.chart-timeline-mark:focus-visible {
   padding: 6px 10px;
   color: var(--text-faint);
 }
+/* a field's suggestions (Suggest): a picture, the name over what tells it apart, and on the
+   right what it already is here; no check, nothing is chosen in a list of suggestions */
+.suggest-item {
+  padding-left: 8px;
+}
+/* "nothing matches" is always there for assistive tech; empty, it takes no room */
+.suggest .combo-empty:empty {
+  display: none;
+}
+.suggest-item .select-text {
+  flex: 1;
+}
+.suggest-item .select-text > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.suggest-mark {
+  flex: none;
+  color: var(--text-muted);
+  font-size: 12px;
+}
 
 /* reduced motion: what moves stops moving; fades that explain a change stay */
 @media (prefers-reduced-motion: reduce) {
   .sidebar,
   .app::before,
   .side-link,
-  .side-context .tile,
-  .side-sub,
-  .side-sub.folded,
   .scrim,
   .ready-ring .done,
   .segmented::before {
@@ -9140,7 +10164,6 @@ a.chart-timeline-mark:focus-visible {
   @starting-style {
     .toast,
     .theme-icon,
-    .copied-icon,
     .inbox-count {
       transform: none;
     }

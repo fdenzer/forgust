@@ -1,24 +1,23 @@
 import { Suspense, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { Archive, ArrowRight, BookOpen, Building2, CalendarDays, GitBranch, GitCommitHorizontal, Globe, Handshake, HardDrive, History as HistoryIcon, Lock, RefreshCw, Scale, ShieldCheck, UserCheck, Users as UsersIcon } from "lucide-react";
-import { api, bytes, qs, timeAgo, type S, encPath, filesLink, refLink } from "../../api/client";
-import { StatusBadge } from "./ci/Status";
+import { Archive, HardDrive } from "lucide-react";
+import { api, type S, filesLink, refLink } from "../../api/client";
 import { fetchers, keys } from "../../prefetch";
-import { Badge, CopyField, NotFound, Q, Spinner, Tile, StateBadge } from "../../components/ui";
+import { awaiting, CopyField, NotFound, Q, Spinner } from "../../components/ui";
 import { KeepNav, useSetNav } from "../../shell/nav";
 import { useCiLive } from "../../shell/live";
-import { Blame, Blob, Tree, useResolved } from "./Code";
+import { READ_WITHOUT_CODE } from "../../shell/navItems";
+import { Blob, FolderAside, FolderView, useBranches, useResolved } from "./Code";
+import { useFilesTree } from "./filesTree";
+import { Overview, ProjectHeader } from "./Overview";
 import { CodeLayout } from "./FileTree";
 import { Commit, Commits } from "./History";
 import { Branches, Compare, Tags } from "./Refs";
 import { MilestoneForm, MilestonePage, MilestonesPage } from "./Milestones";
-import { NotificationBell } from "../../components/Notifications";
-import { useSession } from "../../session";
 import { useToast } from "../../shell/toast";
 import { Members } from "../../components/Members";
-import { RecentBranchBanner } from "./MrStack";
+import { RecentBranchBanner, useOpenMrs } from "./MrStack";
 import { settingsPage } from "./settingsPages";
 import { chunk } from "../../lazy";
 import type { AnalyticsTab } from "./Analytics";
@@ -116,7 +115,8 @@ export type Ctx = { p: S["ProjectDetail"]; base: string; web: string; setRef?: (
 const SECTIONS: Record<string, string> = {
   tree: "Files",
   blob: "Files",
-  blame: "Blame",
+  // a file's blame is its page, Blame chosen
+  blame: "Files",
   smart_view: "Smart View",
   commits: "Commits",
   commit: "Commits",
@@ -152,7 +152,7 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   const web = `/${p.full_path}`;
   // the audit log is shown under Security
   if (section === "audit") crumbs.push({ label: "Security", to: `${web}/-/security` });
-  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" ? filesLink(web, gitRef ?? p.default_branch ?? "main", p.default_branch) : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
+  if (Object.hasOwn(SECTIONS, section)) crumbs.push({ label: SECTIONS[section], to: section === "commit" ? refLink(web, "commits", gitRef ?? p.default_branch ?? "main") : section === "tree" || section === "blob" || section === "blame" ? filesLink(web, gitRef ?? p.default_branch ?? "main") : section === "jobs" ? `${web}/-/pipelines` : `${web}/-/${section}` });
   if (section === "merge_requests" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `!${more[0]}` });
   if (section === "issues" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : `#${more[0]}` });
   if (section === "commit" && more[0]) crumbs.push({ label: more[0].slice(0, 8) });
@@ -165,7 +165,10 @@ function ProjectNav({ p, rest, gitRef }: { p: S["ProjectDetail"]; rest: string; 
   }
   if (section === "milestones" && more[0]) crumbs.push({ label: more[0] === "new" ? "New" : more[1] === "edit" ? "Edit" : `Milestone` });
   if (section === "releases" && more[0]) crumbs.push({ label: more.length === 1 && more[0] === "new" ? "New" : more.at(-1) === "edit" ? `Edit ${more.slice(0, -1).join("/")}` : more.join("/") });
-  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", crumbs }, [p, rest, gitRef]);
+  // the folder shown (its address is `<ref>/<path>`), which the file finder's code search keeps to
+  const tail = more.join("/");
+  const folder = section === "tree" && gitRef && (tail === gitRef || tail.startsWith(`${gitRef}/`)) ? tail.slice(gitRef.length + 1) : undefined;
+  useSetNav({ kind: "project", project: p, ref: gitRef, ide: section === "ide", folder, crumbs }, [p, rest, gitRef]);
   return null;
 }
 
@@ -191,7 +194,7 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
   const top = rest.split("/")[0];
   // the Smart View's graph takes the room a wide screen has; the web IDE, the whole window
   return (
-    <div className={top === "smart_view" ? "page wide" : top === "ide" ? "page page-ide" : "page"}>
+    <div className={top === "smart_view" ? "page wide" : top === "ide" ? "page page-ide" : ["tree", "blob", "blame"].includes(top) ? "page page-code" : "page"}>
       {q.isLoading && <KeepNav />}
       <Q q={q}>
         {(p) => {
@@ -202,24 +205,24 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
           return (
             <>
               <ProjectNav p={p} rest={rest} gitRef={gitRef} />
-              {section === "" && <ProjectHeader p={p} />}
-              {section === "tree" && <TreeRootHeader ctx={ctx} refAndPath={tail} />}
+              {section === "" && <ProjectHeader ctx={ctx} />}
               <ArchivedBanner p={p} />
               <StorageBanner p={p} />
-              {!p.can_read_code && !["members", "issues", "labels", "milestones"].includes(section) ? (
-                <p className="muted">You can see this project but not its code. Ask a maintainer for the Reporter role.</p>
-              ) : p.empty_repo && ["", "tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
+              {/* the Overview is everyone's: without code it says why, beside what they may read */}
+              {!p.can_read_code && !READ_WITHOUT_CODE.includes(section) ? (
+                <NoCode />
+              ) : p.empty_repo && ["tree", "blob", "commits", "merge_requests", "pipelines", "smart_view", "ide"].includes(section) ? (
                 <EmptyRepo p={p} />
               ) : (
                 // a section still loading: a spinner here, the header and sidebar stay
                 <Suspense fallback={<Spinner page />}>
-                  {section === "" && <FilesRoot ctx={ctx} refAndPath={ref} gitRef={ref} />}
+                  {section === "" && <Overview ctx={ctx} instead={p.can_read_code ? <EmptyRepo p={p} /> : <NoCode />} />}
                   {/* one layout for a folder, a file and its blame: the files beside them stay as you go */}
                   {(section === "tree" || section === "blob" || section === "blame") && (
                     <CodeLayout ctx={ctx} kind={section === "tree" ? "tree" : "blob"} blame={section === "blame"} refAndPath={tail}>
                       {section === "tree" && <TreeRoute ctx={ctx} refAndPath={tail} />}
-                      {section === "blob" && <Blob ctx={ctx} refAndPath={tail} />}
-                      {section === "blame" && <Blame ctx={ctx} refAndPath={tail} />}
+                      {/* a file and its blame are one page: it stays mounted from one to the other */}
+                      {section !== "tree" && <Blob ctx={ctx} refAndPath={tail} blame={section === "blame"} />}
                     </CodeLayout>
                   )}
                   {section === "smart_view" && <SmartView ctx={ctx} />}
@@ -273,8 +276,6 @@ export function ProjectPage({ id, fullPath, rest }: { id: number; fullPath: stri
     </div>
   );
 }
-
-const VISIBILITY_ICON: Record<string, ReactNode> = { private: <Lock size={12} />, internal: <Building2 size={12} />, public: <Globe size={12} /> };
 
 /**
  * Settings are for Maintainers; an archived project's are read-only, but its Owner
@@ -340,249 +341,44 @@ function StorageBanner({ p }: { p: S["ProjectDetail"] }) {
   );
 }
 
-/** `github.com/owner/repo` from a repository's address. */
-const hostPath = (u: string) => {
-  try {
-    const x = new URL(u);
-    return `${x.host}${x.pathname.replace(/\.git$/, "")}`;
-  } catch {
-    return u;
-  }
-};
-
-function ProjectHeader({ p }: { p: S["ProjectDetail"] }) {
-  const { user } = useSession();
-  return (
-    <div className="page-head repo-head">
-      <div className="row wrap" style={{ gap: 12 }}>
-        <Tile name={p.name} src={p.avatar_url} big />
-        <h1 style={{ margin: 0 }}>{p.name}</h1>
-        <span className="pill">
-          {VISIBILITY_ICON[p.visibility]}
-          {p.visibility[0].toUpperCase() + p.visibility.slice(1)}
-        </span>
-        {p.ref_format === "reftable" && <span className="pill">reftable</span>}
-        {p.pull_mirror && (
-          <span className="pill" title={`Its branches and tags come from ${p.pull_mirror}, and are read-only here`}>
-            <RefreshCw size={13} /> Mirror of {hostPath(p.pull_mirror)}
-          </span>
-        )}
-        {p.archived && (
-          <StateBadge tone="neutral" icon={Archive} title={p.archived_at ? `Archived ${new Date(p.archived_at).toLocaleString()}` : undefined}>
-            Archived
-          </StateBadge>
-        )}
-        <span className="grow" />
-        {p.access_level !== "none" && <Badge>{p.access_level}</Badge>}
-        {user && <NotificationBell projectId={p.id} name={p.name} />}
-      </div>
-      {p.description && <p className="repo-desc">{p.description}</p>}
-    </div>
-  );
-}
-
-/** Share of each language, as a bar and a legend (small ones grouped as "Other"). */
-function Languages({ langs }: { langs: S["LanguageShare"][] }) {
-  const total = langs.reduce((t, l) => t + l.bytes, 0) || 1;
-  const shown = langs.filter((l) => l.bytes / total >= 0.005).slice(0, 8);
-  const rest = total - shown.reduce((t, l) => t + l.bytes, 0);
-  const rows = [...shown.map((l) => ({ name: l.name, color: l.color, bytes: l.bytes })), ...(rest > 0 ? [{ name: "Other", color: "var(--text-faint)", bytes: rest }] : [])];
-  const pct = (b: number) => {
-    const v = (100 * b) / total;
-    return v >= 10 ? v.toFixed(0) : v.toFixed(1);
-  };
-  return (
-    <section className="side-card languages">
-      <h2>Languages</h2>
-      <div className="lang-bar" role="img" aria-label={rows.map((r) => `${r.name} ${pct(r.bytes)}%`).join(", ")}>
-        {rows.map((r) => (
-          <span key={r.name} style={{ flexGrow: r.bytes, background: r.color }} title={`${r.name} ${pct(r.bytes)}%`} />
-        ))}
-      </div>
-      <ul>
-        {rows.map((r) => (
-          <li key={r.name}>
-            <span className="lang-dot" style={{ background: r.color }} />
-            <strong>{r.name}</strong> <span className="muted">{pct(r.bytes)}%</span>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Right column of the overview: what the project is and how it is doing. */
-type Community = { kind: string; label: string; icon: ReactNode; path: string };
-
-/** The files a project shows about itself (GitHub's community files), at the root. */
-const COMMUNITY: { kind: string; label: string; icon: ReactNode; re: RegExp }[] = [
-  { kind: "license", label: "License", icon: <Scale size={15} />, re: /^(licen[cs]e|copying)(\.(md|txt|rst))?$/i },
-  { kind: "security", label: "Security policy", icon: <ShieldCheck size={15} />, re: /^security(\.(md|txt|rst))?$/i },
-  { kind: "contributing", label: "Contributing", icon: <Handshake size={15} />, re: /^contributing(\.(md|txt|rst))?$/i },
-  { kind: "conduct", label: "Code of conduct", icon: <UsersIcon size={15} />, re: /^code[_-]of[_-]conduct(\.(md|txt|rst))?$/i },
-  { kind: "changelog", label: "Changelog", icon: <HistoryIcon size={15} />, re: /^(changelog|changes|history)(\.(md|txt|rst))?$/i },
-  { kind: "codeowners", label: "Code owners", icon: <UserCheck size={15} />, re: /^codeowners$/i },
-];
-
-function communityFiles(entries: S["TreeEntry"][]): Community[] {
-  const out: Community[] = [];
-  for (const c of COMMUNITY) {
-    const e = entries.find((x) => x.kind === "blob" && c.re.test(x.name));
-    if (e) out.push({ kind: c.kind, label: c.label, icon: c.icon, path: e.path });
-  }
-  return out;
-}
-
-/** The common licenses, recognized from the first lines of the file. */
-function licenseName(text: string): string | null {
-  const t = text.replace(/\s+/g, " ");
-  const known: [RegExp, string][] = [
-    [/MIT License|Permission is hereby granted, free of charge/i, "MIT license"],
-    [/Apache License,? Version 2\.0/i, "Apache-2.0 license"],
-    [/GNU AFFERO GENERAL PUBLIC LICENSE Version 3/i, "AGPL-3.0 license"],
-    [/GNU LESSER GENERAL PUBLIC LICENSE Version 3/i, "LGPL-3.0 license"],
-    [/GNU GENERAL PUBLIC LICENSE Version 3/i, "GPL-3.0 license"],
-    [/GNU GENERAL PUBLIC LICENSE Version 2/i, "GPL-2.0 license"],
-    [/Mozilla Public License,? (Version|v\.) 2\.0/i, "MPL-2.0 license"],
-    [/BSD 3-Clause|Neither the name of/i, "BSD-3-Clause license"],
-    [/BSD 2-Clause|Redistribution and use in source and binary forms/i, "BSD-2-Clause license"],
-    [/ISC License/i, "ISC license"],
-    [/This is free and unencumbered software released into the public domain/i, "Unlicense"],
-  ];
-  return known.find(([re]) => re.test(t))?.[1] ?? null;
-}
-
 /**
- * The Files page: a branch's (or tag's, or commit's) root, the same whichever way it is reached
- * (the project's address, the sidebar, the path above a folder, "..", the branch picker): the
- * project's head, its files and README, and beside them what is known of that ref.
+ * `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page, the same whichever way it is
+ * reached: beside the tree (on the left wherever there is room), a view that stays empty until a
+ * file is picked (`FolderAside`); on a phone, the tree itself (`FolderView`). Nothing else: what
+ * the project is and how it is doing is its Overview's, its README too. It stays as it is from
+ * one folder to the next: the last address's answer is kept while the next one's comes.
  */
-function FilesRoot({ ctx, refAndPath, gitRef }: { ctx: Ctx; refAndPath: string; gitRef: string }) {
-  return (
-    <div className="repo-layout">
-      <div className="repo-main">
-        <RecentBranchBanner ctx={ctx} />
-        <Tree ctx={ctx} refAndPath={refAndPath} />
-      </div>
-      <RepoAbout ctx={ctx} gitRef={gitRef} />
-    </div>
-  );
-}
-
-/** `/-/tree/<ref>/<path>`: a folder, or at a ref's root the Files page. */
 function TreeRoute({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  return <Q q={r}>{(res) => (res.path === "" ? <FilesRoot ctx={ctx} refAndPath={refAndPath} gitRef={res.ref} /> : <Tree ctx={ctx} refAndPath={refAndPath} />)}</Q>;
-}
-
-/** The project's head above a ref's root, as on its home; guessed from the address until the ref
- *  is resolved (a branch named with a slash shows it once known). */
-function TreeRootHeader({ ctx, refAndPath }: { ctx: Ctx; refAndPath: string }) {
-  const r = useResolved(ctx, refAndPath);
-  const root = r.data ? r.data.path === "" : !refAndPath.includes("/");
-  return root ? <ProjectHeader p={ctx.p} /> : null;
-}
-
-function RepoAbout({ ctx, gitRef }: { ctx: Ctx; gitRef?: string }) {
   const { p } = ctx;
-  // what is known of the ref being read: its pipeline, its languages, its files
-  const ref = gitRef ?? p.default_branch ?? "main";
-  const pipeline = useQuery({
-    queryKey: ["pipelines", p.id, "latest", ref],
-    queryFn: () => api.get<S["PipelineSummary"][]>(`/projects/${p.id}/pipelines${qs({ ref, per_page: 1 })}`),
-  });
-  const last = pipeline.data?.[0];
-  const stats = useQuery({
-    queryKey: ["repo-stats", p.id, ref],
-    queryFn: () => api.get<S["RepoStats"]>(`/projects/${p.id}/repository/stats${qs({ ref })}`),
-    staleTime: 60_000,
-  });
-  // the entries the file list beside it reads (same keys): one request
-  const resolved = useQuery({ queryKey: keys.resolve(p.id, ref), queryFn: () => fetchers.resolve(p.id, ref), staleTime: 5_000 });
-  const root = useQuery({
-    queryKey: keys.tree(p.id, resolved.data?.commit ?? "", resolved.data?.path ?? ""),
-    queryFn: () => fetchers.tree(p.id, resolved.data!.commit, resolved.data!.path),
-    enabled: !!resolved.data,
-    staleTime: 60_000,
-  });
-  const files = communityFiles(root.data?.entries ?? []);
-  const licenseFile = files.find((f) => f.kind === "license")?.path;
-  const license = useQuery({
-    queryKey: ["license", p.id, root.data?.commit, licenseFile],
-    queryFn: async () => {
-      const r = await fetch(`${ctx.web}/-/raw/${encodeURIComponent(root.data!.commit)}/${encPath(licenseFile!)}`, { credentials: "same-origin" });
-      return r.ok ? licenseName((await r.text()).slice(0, 4000)) : null;
-    },
-    enabled: !!licenseFile && !!root.data,
+  const { wide } = useFilesTree();
+  const r = useResolved(ctx, refAndPath, true);
+  // the recent branches' banner stands above the files, asked with them and waited for: coming
+  // after the files, it pushed them down
+  const pusher = p.can_push && !p.empty_repo;
+  const branches = useBranches(ctx, pusher);
+  const open = useOpenMrs(ctx, pusher);
+  // the folder's own entries (the tree's request): a folder that is not there (another branch,
+  // an old link) is not found, rather than the tree with a path to nowhere
+  const res = r.data;
+  const folder = useQuery({
+    queryKey: keys.tree(p.id, res?.commit ?? "", res?.path ?? ""),
+    queryFn: () => fetchers.tree(p.id, res!.commit, res!.path),
+    enabled: !!res?.path,
     staleTime: Infinity,
   });
+  if (awaiting(branches) || awaiting(open)) return <Spinner page />;
+  if (res?.path && folder.error) return <Q q={folder}>{() => null}</Q>;
   return (
-    <aside className="repo-about" aria-label="About this project">
-      {last && (
-        <section className="side-card ci-card" aria-label={`Latest pipeline on ${ref}`}>
-          <h2>
-            <span>
-              Pipeline on <code>{ref}</code>
-            </span>
-            <StatusBadge status={last.status} />
-          </h2>
-          <p>
-            Last run on{" "}
-            <Link className="mono" to={`${ctx.web}/-/commit/${last.sha}`}>
-              {last.sha.slice(0, 8)}
-            </Link>
-            {last.commit_title && <> · {last.commit_title}</>}
-          </p>
-          <Link className="ci-link" to={`${ctx.web}/-/pipelines/${last.iid}`}>
-            Pipeline #{last.iid} <ArrowRight size={14} />
-          </Link>
-        </section>
+    <Q q={r}>
+      {(res) => (
+        <div className="stack files-page">
+          {/* the menu names the page; assistive tech gets its title */}
+          {res.path === "" && <h1 className="visually-hidden">Files</h1>}
+          {res.path === "" && <RecentBranchBanner ctx={ctx} />}
+          {wide ? <FolderAside ctx={ctx} res={res} /> : <FolderView ctx={ctx} res={res} settled={!r.isPlaceholderData} />}
+        </div>
       )}
-      <section className="side-card">
-        <h2>About</h2>
-        {/* the description is under the project's name, in the header */}
-        <ul>
-          <li>
-            <BookOpen size={15} />
-            <a href="#readme">Readme</a>
-          </li>
-          {files.map((f) => (
-            <li key={f.path}>
-              {f.icon}
-              <Link to={refLink(ctx.web, "blob", ref, f.path)}>{f.kind === "license" && license.data ? license.data : f.label}</Link>
-            </li>
-          ))}
-          {stats.data && (
-            <li>
-              <GitCommitHorizontal size={15} />
-              <Link to={refLink(ctx.web, "commits", ref)}>
-                {stats.data.commit_count.toLocaleString()} commit{stats.data.commit_count === 1 ? "" : "s"}
-              </Link>
-            </li>
-          )}
-          <li>
-            <GitBranch size={15} />
-            <span>
-              Default branch <code>{ref}</code>
-            </span>
-          </li>
-          <li>
-            <CalendarDays size={15} />
-            <span>Created {timeAgo(p.created_at)}</span>
-          </li>
-          {stats.data && (
-            <li>
-              <HardDrive size={15} />
-              <span>
-                {bytes(stats.data.repository_bytes)}
-                {stats.data.lfs_objects > 0 && ` · LFS ${bytes(stats.data.lfs_bytes)}`}
-              </span>
-            </li>
-          )}
-        </ul>
-      </section>
-      {stats.data && stats.data.languages.length > 0 && <Languages langs={stats.data.languages} />}
-    </aside>
+    </Q>
   );
 }
 
@@ -594,6 +390,8 @@ export function CloneBox({ p }: { p: S["ProjectDetail"] }) {
     </div>
   );
 }
+
+const NoCode = () => <p className="muted">You can see this project but not its code. Ask a maintainer for the Reporter role.</p>;
 
 function EmptyRepo({ p }: { p: S["ProjectDetail"] }) {
   const branch = p.default_branch ?? "main";

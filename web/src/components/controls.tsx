@@ -1,6 +1,7 @@
 // Form controls on Base UI primitives (keyboard, focus and ARIA handled there),
 // styled by `styles.css` (`.select`, `.switch`, `.segmented`, `.choices`, `.dropdown`).
-import { createContext, useContext, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type CSSProperties, type ReactElement, type ReactNode } from "react";
+import { Autocomplete as BAutocomplete } from "@base-ui/react/autocomplete";
 import { Combobox as BCombobox } from "@base-ui/react/combobox";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover as BPopover } from "@base-ui/react/popover";
@@ -9,6 +10,12 @@ import { RadioGroup } from "@base-ui/react/radio-group";
 import { Select as BSelect } from "@base-ui/react/select";
 import { Switch as BSwitch } from "@base-ui/react/switch";
 import { Check, ChevronDown } from "lucide-react";
+
+/**
+ * For a field that holds what a machine reads (a username, a path, a branch, an address, a code, a
+ * search): kept as typed, without a capital, a correction or a spelling check.
+ */
+export const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** Inside a window (FormDialog): the popups its fields open show above it. */
 export const InWindow = createContext(false);
@@ -43,6 +50,17 @@ function groups(options: Option[]): [string | undefined, Option[]][] {
 }
 
 /** A select box. `label` names it when no `<label>` wraps it. */
+/** A list opened from a box speaks the box's size: a box in a 13.5 px card opens a 13.5 px list,
+ *  not the menus' 14 px. Read from the box as it opens. */
+function useBoxFont<E extends HTMLElement = HTMLButtonElement>() {
+  const ref = useRef<E>(null);
+  const [size, setSize] = useState<string>();
+  const onOpenChange = (open: boolean) => {
+    if (open && ref.current) setSize(getComputedStyle(ref.current).fontSize);
+  };
+  return { ref, style: size ? { fontSize: size } : undefined, onOpenChange };
+}
+
 export function Select({
   value,
   onChange,
@@ -51,6 +69,8 @@ export function Select({
   placeholder,
   id,
   style,
+  className,
+  title,
   disabled,
 }: {
   value: string;
@@ -60,13 +80,18 @@ export function Select({
   placeholder?: string;
   id?: string;
   style?: CSSProperties;
+  /** added to the box's own class */
+  className?: string;
+  /** the box's tooltip */
+  title?: string;
   disabled?: boolean;
 }) {
   const layer = usePositioner();
+  const font = useBoxFont();
   return (
     // `items` gives the box the chosen option's label; "" is a value like any other
-    <BSelect.Root value={value} onValueChange={(v) => onChange(v ?? "")} items={options.map((o) => ({ value: o.value, label: o.label }))} disabled={disabled}>
-      <BSelect.Trigger className="select" aria-label={label} id={id} style={style}>
+    <BSelect.Root value={value} onValueChange={(v) => onChange(v ?? "")} items={options.map((o) => ({ value: o.value, label: o.label }))} disabled={disabled} onOpenChange={font.onOpenChange}>
+      <BSelect.Trigger ref={font.ref} className={className ? `select ${className}` : "select"} aria-label={label} id={id} style={style} title={title}>
         <BSelect.Value className="select-value" placeholder={placeholder} />
         <BSelect.Icon className="select-icon">
           <ChevronDown size={14} />
@@ -75,7 +100,7 @@ export function Select({
       <BSelect.Portal>
         {/* under the box, as a list (not over it, with the chosen option on the box) */}
         <BSelect.Positioner className={layer} side="bottom" align="start" sideOffset={4} alignItemWithTrigger={false}>
-          <BSelect.Popup className="select-menu">
+          <BSelect.Popup className="select-menu" style={font.style}>
             {groups(options).map(([group, opts], gi) =>
               group ? (
                 <BSelect.Group key={group}>
@@ -115,6 +140,7 @@ export function Combobox({
   // the items are the options themselves: the box shows the chosen one's label,
   // the filter matches labels; a value no option has shows as it is
   const chosen = options.find((o) => o.value === value) ?? { value, label: value };
+  const font = useBoxFont();
   return (
     <BCombobox.Root
       items={options}
@@ -124,8 +150,9 @@ export function Combobox({
       isItemEqualToValue={(a, b) => a.value === b.value}
       // the first match is highlighted as you type: Enter takes it
       autoHighlight
+      onOpenChange={font.onOpenChange}
     >
-      <BCombobox.Trigger className="select" aria-label={label} style={style}>
+      <BCombobox.Trigger ref={font.ref} className="select" aria-label={label} style={style}>
         <BCombobox.Value>{(o: { label: string } | null) => <span className="select-value">{o?.label}</span>}</BCombobox.Value>
         <BCombobox.Icon className="select-icon">
           <ChevronDown size={14} />
@@ -133,7 +160,7 @@ export function Combobox({
       </BCombobox.Trigger>
       <BCombobox.Portal>
         <BCombobox.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
-          <BCombobox.Popup className="select-menu combo" aria-label={label}>
+          <BCombobox.Popup className="select-menu combo" aria-label={label} style={font.style}>
             <BCombobox.Input type="search" placeholder="Filter…" aria-label={`Filter: ${label}`} />
             <BCombobox.Empty className="combo-empty">Nothing matches</BCombobox.Empty>
             <BCombobox.List className="combo-list">
@@ -150,6 +177,67 @@ export function Combobox({
         </BCombobox.Positioner>
       </BCombobox.Portal>
     </BCombobox.Root>
+  );
+}
+
+/**
+ * A text field that suggests as you type, for one among many (a person, a group): `items` are
+ * the server's answer for what is typed, shown as they come. The first is highlighted; Enter or
+ * a click puts its `itemValue` in the field, and the next Enter sends the form. A suggestion
+ * fills the field, it does not gate it: what is typed stays valid.
+ */
+export function Suggest<T>({
+  value,
+  onChange,
+  items,
+  itemValue,
+  render,
+  placeholder,
+  empty,
+  loading,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  items: T[];
+  /** what an item puts in the field; its key too */
+  itemValue: (item: T) => string;
+  render: (item: T) => ReactNode;
+  placeholder?: string;
+  /** said when nothing matches */
+  empty: string;
+  /** the first answer is on its way */
+  loading?: boolean;
+}) {
+  const layer = usePositioner();
+  const font = useBoxFont<HTMLInputElement>();
+  return (
+    <BAutocomplete.Root
+      items={items}
+      value={value}
+      onValueChange={(v) => onChange(v)}
+      itemToStringValue={itemValue}
+      // the server's answer as it is: it matched what is typed
+      filter={null}
+      autoHighlight
+      openOnInputClick
+      onOpenChange={font.onOpenChange}
+    >
+      <BAutocomplete.Input ref={font.ref} placeholder={placeholder} autoComplete="off" {...AS_TYPED} />
+      <BAutocomplete.Portal>
+        <BAutocomplete.Positioner className={layer} side="bottom" align="start" sideOffset={4}>
+          <BAutocomplete.Popup className="select-menu suggest" style={font.style}>
+            <BAutocomplete.Empty className="combo-empty">{loading ? "Searching…" : empty}</BAutocomplete.Empty>
+            <BAutocomplete.List>
+              {(item: T) => (
+                <BAutocomplete.Item key={itemValue(item)} value={item} className="select-item suggest-item">
+                  {render(item)}
+                </BAutocomplete.Item>
+              )}
+            </BAutocomplete.List>
+          </BAutocomplete.Popup>
+        </BAutocomplete.Positioner>
+      </BAutocomplete.Portal>
+    </BAutocomplete.Root>
   );
 }
 

@@ -72,15 +72,16 @@ test("admin: people", async ({ page }) => {
 test("admin: the banner", async ({ page }) => {
   test.skip(isMobile(page), "instance-wide setting: desktop run only");
   await page.goto("/admin/settings");
+  const banner = page.locator("#banner");
   const text = `Maintenance window ${Date.now() % 100000}`;
-  await page.getByLabel("Message").fill(text);
-  await page.getByRole("button", { name: "Save" }).last().click();
-  await expect(page.getByText("Banner saved")).toBeVisible();
+  await banner.getByLabel("Message").fill(text);
+  await banner.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(banner.getByRole("status")).toHaveText("Saved");
   await page.goto("/");
   await expect(page.getByRole("status").filter({ hasText: text })).toBeVisible();
   await page.goto("/admin/settings");
-  await page.getByRole("button", { name: "Remove the banner" }).click();
-  await expect(page.getByText("Banner saved")).toBeVisible();
+  await banner.getByRole("button", { name: "Remove the banner" }).click();
+  await expect(banner.getByRole("status")).toHaveText("Saved");
   await page.goto("/");
   await expect(page.getByText(text)).toHaveCount(0);
 });
@@ -113,5 +114,17 @@ test("admin: a new release is announced until dismissed", async ({ page }) => {
   if (!isMobile(page)) await expect(side.getByRole("link", { name: "Update available" })).toBeVisible();
   // administrators can turn the check off
   await page.goto("/admin/settings");
-  await expect(page.getByRole("checkbox", { name: /Check for new releases/ })).toBeVisible();
+  await expect(page.getByRole("switch", { name: /Check for new releases/ })).toBeVisible();
+});
+
+// The admin area's settings pages are sections, as a project's: each form has its Save, grey
+// until something changes in it; an address names a section (the palette leads there).
+test("admin: a settings page's sections", async ({ page }) => {
+  await page.goto("/admin/ai-review#model");
+  await expect(page.locator(".settings-section")).toHaveCount(4);
+  await expect.poll(() => page.locator("#model").evaluate((e) => Math.round(e.getBoundingClientRect().top))).toBeLessThan(160);
+  const reviews = page.locator("#reviews");
+  await expect(reviews.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await reviews.getByLabel("Comments per review").fill("7");
+  await expect(reviews.getByRole("button", { name: "Save", exact: true })).toBeEnabled();
 });

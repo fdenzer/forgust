@@ -1,7 +1,7 @@
 // The rules every settings page shares: how a form saves, and leaving a page with changes not
 // saved yet. .claude/rules/web.md, "Containers and settings", says when to use which.
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { Check, Plus } from "lucide-react";
 import { useConfirm } from "../shell/dialog";
 import { Switch } from "./controls";
@@ -234,4 +234,50 @@ function SavedMark() {
       <Check size={14} /> Saved
     </span>
   );
+}
+
+/**
+ * Brings the section the address names (`#id`) into view once it is there: the page may show it
+ * later (a page loaded on demand, its data). It keeps it in place while the sections above it
+ * load and grow, until the page settles or someone scrolls. Also when the anchor changes on the
+ * page: the Ctrl+K palette leads to any section.
+ */
+export function useHashSection() {
+  const { hash } = useLocation();
+  useEffect(() => {
+    let id: string;
+    try {
+      id = decodeURIComponent(hash.slice(1));
+    } catch {
+      // a malformed escape (`#%`) names no section
+      return;
+    }
+    if (!id) return;
+    const main = document.querySelector("main") ?? document.body;
+    let el = document.getElementById(id);
+    const place = () => el?.scrollIntoView({ block: "start" });
+    const grows = new ResizeObserver(place);
+    const appears = new MutationObserver(() => {
+      if (el || !(el = document.getElementById(id))) return;
+      appears.disconnect();
+      place();
+      grows.observe(main);
+    });
+    if (el) {
+      place();
+      grows.observe(main);
+    } else appears.observe(main, { childList: true, subtree: true });
+    const stop = () => {
+      grows.disconnect();
+      appears.disconnect();
+    };
+    const settled = window.setTimeout(stop, 3000);
+    const away = ["wheel", "touchstart", "keydown"] as const;
+    for (const ev of away) window.addEventListener(ev, stop, { once: true, passive: true });
+    return () => {
+      stop();
+      window.clearTimeout(settled);
+      for (const ev of away) window.removeEventListener(ev, stop);
+    };
+  }, [hash]);
 }

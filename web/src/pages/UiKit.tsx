@@ -1,12 +1,14 @@
-import { AlertTriangle, Archive, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, Ban, Bell, CircleCheck, CircleX, Clock, Copy, GitBranch, GitMerge, Globe, HardDrive, Loader2, Lock, Milestone, Pencil, Plus, Shield, ShieldAlert, Star, Tag, Trash2, UserRound, type LucideIcon } from "lucide-react";
 import { useState } from "react";
-import { Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
+import { Avatar, Badge, Card, Field, ListHead, Section, StateBadge, Stat, type Tone } from "../components/ui";
 import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved } from "../components/settings";
 import { FormActions, useJustAdded } from "../components/FormDialog";
 import { StateMark, StateOf, issueLook, mrLook } from "../components/states";
 import { LabelChip } from "../components/labels";
+import { Suggest } from "../components/controls";
 import { DecideCard } from "../components/decide";
 import { StatusBadge, StatusIcon } from "./project/ci/Status";
+import { DecisionRow } from "./project/decisions";
 import { ColumnChart, Distribution, Gantt, LineChart, Timeline, span } from "../components/charts";
 
 /** Each tone, what it says, and its usual icon. */
@@ -97,6 +99,15 @@ export function UiKit() {
           </Badge>
           <Badge>bot</Badge>
         </div>
+        <div className="ui-kit-row">
+          <span className="pill ref-mark">
+            <Star size={11} aria-hidden /> default
+          </span>
+          <span className="pill ref-mark">
+            <Shield size={11} aria-hidden /> protected
+          </span>
+          <span className="muted small">In a list of branches or tags, the marks to find at a glance: the text's color, a step stronger, still uncolored (.pill.ref-mark).</span>
+        </div>
       </Section>
 
       <Section title="References" description="A branch, a tag, a commit, a milestone: a grey chip in mono, clickable, the same on every page (.ref-chip, .sha, .milestone-chip).">
@@ -134,7 +145,7 @@ export function UiKit() {
         </div>
       </Section>
 
-      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. Three heights: large for the one main action of a page (its head, a creation page's submit and its Cancel, Merge), the usual one, small in rows.">
+      <Section title="Buttons" description="Primary: the one main action of a page or a section; faded while it cannot act yet or while it works (aria-busy). Secondary: every other one. Ghost: an action in a list or a card. Danger: outlined in a list, solid only in the confirmation, a red word in a line of text. An icon alone has its tooltip. Three heights: large for a creation page's submit and its Cancel, and Merge; the usual one, a page head's New and Add buttons included; small in rows.">
         <div className="ui-kit-rows">
           <div className="ui-kit-row">
             <button type="button" className="btn primary large">
@@ -203,6 +214,76 @@ export function UiKit() {
         </div>
       </Section>
 
+      <Section title="A project's Overview" description="What a visitor reads first: the facts in one line under the description, each in its words and its number, none in color; beside the README, its activity (the people who committed to its default branch each week of the last 20, in grey), and where the project is, a row each for its default branch's pipeline, its latest release and its next milestone, only those it has. In its head, the star: a small button, its count a counter (none yet: the word alone); once given, the star is filled in orange, what the person selected, and the project comes first in their switcher and on their Projects page.">
+        <div className="ui-kit-rows" style={{ alignItems: "flex-start" }}>
+          <div className="ui-kit-row">
+            <button type="button" className="btn small star-btn" aria-pressed="false">
+              <Star size={14} aria-hidden /> Star
+            </button>
+            <button type="button" className="btn small star-btn" aria-pressed="false">
+              <Star size={14} aria-hidden /> Star <span className="star-count">4</span>
+            </button>
+            <button type="button" className="btn small star-btn on" aria-pressed="true">
+              <Star size={14} aria-hidden /> Starred <span className="star-count">5</span>
+            </button>
+          </div>
+          <section className="side-card activity-card" style={{ width: 300 }} aria-label="Activity">
+            <h2>Activity</h2>
+            <ColumnChart
+              title="People who committed"
+              sub="each week"
+              series={[{ label: "People", tone: "neutral" }]}
+              points={[0, 0, 1, 0, 2, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 1, 2, 0, 1].map((v, i) => ({ label: `Week ${i + 1}`, values: [v] }))}
+              height={48}
+            />
+            <p>13 commits on main in 20 weeks, by 3 people.</p>
+            <div className="activity-people">
+              <span className="avatars">
+                <Avatar name="alice" />
+                <Avatar name="carol" />
+                <Avatar name="bob" />
+              </span>
+              <span>alice, carol and bob</span>
+            </div>
+            <a className="card-link" href="#ui">
+              Analytics <ArrowRight size={14} />
+            </a>
+          </section>
+          <section className="side-card where-card" style={{ width: 300 }} aria-label="Where it is">
+            <h2>Where it is</h2>
+            <ul>
+              <li>
+                <StatusIcon status="success" size={15} />
+                <div>
+                  <strong>main</strong>
+                  <a href="#ui">Pipeline #27 passed, 5 days ago</a>
+                </div>
+              </li>
+              <li>
+                <Tag size={15} />
+                <div>
+                  <a href="#ui">
+                    <strong>v1.0.0</strong>
+                  </a>
+                  <span>Released 1 month ago · 4 assets</span>
+                </div>
+              </li>
+              <li>
+                <Milestone size={15} />
+                <div>
+                  <a href="#ui">
+                    <strong>v1.1</strong>
+                  </a>
+                  <span>1 of 3 done · due in 6 days</span>
+                  <div className="ms-bar" role="progressbar" aria-valuenow={33} aria-valuemin={0} aria-valuemax={100} aria-label="v1.1 progress">
+                    <span style={{ width: "33%" }} />
+                  </div>
+                </div>
+              </li>
+            </ul>
+          </section>
+        </div>
+      </Section>
       <Section title="Line coverage" description="On a merge request's diff, from the coverage report of the version's own pipeline: a stripe on the new line number's edge, green where tests ran the line, red where none did, nothing where the report says nothing. Its tooltip says how many times.">
         <div className="ui-kit-diff">
           <div className="diff-line">
@@ -259,6 +340,10 @@ export function UiKit() {
             }
             rows={[{ key: "email", tone: "warn", text: "Email · not configured" }]}
           />
+          {/* on a project's Overview, the decisions after the first: a row each, with its action */}
+          <div className="list rows">
+            <DecisionRow d={{ key: "triage", label: "To triage", icon: ShieldAlert, eyebrow: "To triage", title: "2 high findings", sub: "Open on the default branch: fix them, or dismiss them with a reason.", act: { label: "Look at the first", to: "#ui" } }} />
+          </div>
           <div className="banner info" role="note">
             <Loader2 size={16} className="spin" aria-hidden />
             <span className="grow small">A newer commit is being mapped: this is the map of the one before.</span>
@@ -340,6 +425,47 @@ function ChartsDemo() {
   );
 }
 
+const PEOPLE = [
+  { username: "alice", name: "Alice Martin", role: "maintainer" },
+  { username: "bob", name: "Bob Builder" },
+  { username: "carol", name: "Carol Dupont" },
+  { username: "dave", name: "Dave Lee", role: "developer" },
+];
+
+/** A field for one among many (Suggest, components/controls.tsx), on a few made-up people. */
+function SuggestDemo() {
+  const [who, setWho] = useState("");
+  const q = who.trim().toLowerCase();
+  const found = PEOPLE.filter((p) => !q || p.username.includes(q) || p.name.toLowerCase().includes(q));
+  return (
+    <Section
+      title="Settings: one among many"
+      description="A person or a group is found as it is typed: the server suggests, the first is highlighted, Enter or a click puts it in the field, and what is typed stays valid. Those already here say what they are; adding one again changes it, and the button says so."
+    >
+      <Field label="Username">
+        <Suggest
+          value={who}
+          onChange={setWho}
+          items={found}
+          itemValue={(p) => p.username}
+          empty="Nobody matches"
+          placeholder="Search by name or username"
+          render={(p) => (
+            <>
+              <Avatar name={p.name} />
+              <span className="select-text">
+                <span>{p.name}</span>
+                <span className="select-hint">@{p.username}</span>
+              </span>
+              {p.role && <span className="suggest-mark">Member · {p.role}</span>}
+            </>
+          )}
+        />
+      </Field>
+    </Section>
+  );
+}
+
 /** The settings' own rules (components/settings.tsx), with nothing sent anywhere. */
 function SettingsDemo() {
   const form = useSaved({ name: "Marketplace" });
@@ -409,6 +535,7 @@ function SettingsDemo() {
           </div>
         )}
       </ListSection>
+      <SuggestDemo />
       <Section title="Settings: danger zone" description="What cannot be undone lightly, at the bottom of its page: one row per action, what it does beside it. Deleting asks to type the name." danger>
         <div className="danger-rows">
           <div className="danger-row">

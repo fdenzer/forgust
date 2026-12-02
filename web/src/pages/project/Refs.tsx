@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeftRight, ArrowRight, Download, GitBranch, GitMerge, Package, Plus, Tag, Trash2, Shield, Star } from "lucide-react";
 import { api, qs, timeAgo, type S, encPath, filesLink } from "../../api/client";
 import { StatusIcon, statusLabel } from "./ci/Status";
-import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Q, SearchField, useDebounced } from "../../components/ui";
+import { AS_TYPED, Empty, ErrorBox, Field, ListHead, Q, SearchField, useDebounced, useNamed } from "../../components/ui";
 import { useToast } from "../../shell/toast";
 import { PagedDiff } from "./Diff";
 import { CommitList } from "./History";
@@ -98,15 +98,16 @@ export function Branches({ ctx }: { ctx: Ctx }) {
       toast.error(e);
     }
   };
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Branches");
+  const create = ctx.p.can_write_repository && (
+    <button className="btn primary" onClick={() => setCreating(true)}>
+      <Plus size={14} /> Create a branch
+    </button>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Branches">
-        {ctx.p.can_write_repository && (
-          <button className="btn primary" onClick={() => setCreating(true)}>
-            <Plus size={14} /> Create a branch
-          </button>
-        )}
-      </ListHead>
+      <ListHead title="Branches">{!named && create}</ListHead>
       <FormDialog open={creating} onClose={() => setCreating(false)} title="Create a branch">
         {creating && (
           <NewBranch
@@ -121,6 +122,7 @@ export function Branches({ ctx }: { ctx: Ctx }) {
       </FormDialog>
       <div className="list-toolbar plain">
         <SearchField value={search} onChange={setSearch} placeholder="Filter branches" />
+        {named && create}
       </div>
       <Q q={q}>
         {(list) =>
@@ -128,22 +130,23 @@ export function Branches({ ctx }: { ctx: Ctx }) {
             <Empty>{search ? <>No branch matches “{search}”.</> : "No branches yet."}</Empty>
           ) : (
             <div className="list rows">
-              {list.map((b) => (
-                <div className={"item ref-row" + fresh.fresh(b.name)} key={b.name}>
+              {/* the default branch first, whatever the order */}
+              {[...list].sort((a, b) => Number(b.default) - Number(a.default)).map((b) => (
+                <div className={"item ref-row" + (b.default ? " ref-default" : "") + fresh.fresh(b.name)} key={b.name}>
                   <span className="row-icon faint">
                     <GitBranch size={16} />
                   </span>
                   <div className="ref-main">
-                    <Link to={filesLink(ctx.web, b.name, ctx.p.default_branch)} className="ref-name ellipsis">
+                    <Link to={filesLink(ctx.web, b.name)} className="ref-name ellipsis">
                       {b.name}
                     </Link>
                     {b.default && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Star size={11} aria-hidden /> default
                       </span>
                     )}
                     {b.protected && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Shield size={11} aria-hidden /> protected
                       </span>
                     )}
@@ -263,15 +266,16 @@ export function Tags({ ctx }: { ctx: Ctx }) {
       toast.error(e);
     }
   };
+  // the menu names the page: the button ends the filter row (useNamed)
+  const named = useNamed("Tags");
+  const create = ctx.p.can_write_repository && (
+    <button className="btn primary" onClick={() => setCreating(true)}>
+      <Plus size={14} /> Create a tag
+    </button>
+  );
   return (
     <div className="stack list-page">
-      <ListHead title="Tags">
-        {ctx.p.can_write_repository && (
-          <button className="btn primary" onClick={() => setCreating(true)}>
-            <Plus size={14} /> Create a tag
-          </button>
-        )}
-      </ListHead>
+      <ListHead title="Tags">{!named && create}</ListHead>
       <FormDialog open={creating} onClose={() => setCreating(false)} title="Create a tag">
         {creating && (
           <NewTag
@@ -286,6 +290,7 @@ export function Tags({ ctx }: { ctx: Ctx }) {
       </FormDialog>
       <div className="list-toolbar plain">
         <SearchField value={search} onChange={setSearch} placeholder="Filter tags" />
+        {named && create}
       </div>
       <Q q={q}>
         {(all) => {
@@ -300,12 +305,12 @@ export function Tags({ ctx }: { ctx: Ctx }) {
                     <Tag size={16} />
                   </span>
                   <div className="ref-main">
-                    <Link to={filesLink(ctx.web, t.name, ctx.p.default_branch)} className="ref-name ellipsis">
+                    <Link to={filesLink(ctx.web, t.name)} className="ref-name ellipsis">
                       {t.name}
                     </Link>
                     {t.annotated && <span className="pill">annotated</span>}
                     {t.protected && (
-                      <span className="pill">
+                      <span className="pill ref-mark">
                         <Shield size={11} aria-hidden /> protected
                       </span>
                     )}

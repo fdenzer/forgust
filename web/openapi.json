@@ -1772,7 +1772,7 @@
         "tags": [
           "groups"
         ],
-        "summary": "Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.",
+        "summary": "Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.\nWith `search`, the groups at any depth whose name or full path has it, subgroups too.",
         "operationId": "list_top",
         "parameters": [
           {
@@ -1782,6 +1782,15 @@
             "required": true,
             "schema": {
               "type": "boolean"
+            }
+          },
+          {
+            "name": "search",
+            "in": "path",
+            "description": "The groups at any depth whose name or full path has it, the closest first (at most 20):\na group picker's suggestions.",
+            "required": true,
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -3629,6 +3638,26 @@
         "operationId": "archive",
         "responses": {
           "200": {}
+        }
+      }
+    },
+    "/api/v1/projects/{id}/attention": {
+      "get": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "What needs attention in a project now, for its menu and its Overview's For you: the default\nbranch's pipeline when it failed, production when it failed or waits, critical and high\nfindings, the dated milestones, your assigned issues and review requests, failing schedules.\nEach part only for whoever may read its list.",
+        "operationId": "attention",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectAttention"
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -7936,6 +7965,44 @@
         }
       }
     },
+    "/api/v1/projects/{id}/star": {
+      "put": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Star a project: it comes first in your switcher and on your Projects page, and counts in its stars (not from a CI job).",
+        "operationId": "star",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarDto"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "projects"
+        ],
+        "summary": "Take your star back from a project.",
+        "operationId": "unstar",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StarDto"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/storage": {
       "get": {
         "tags": [
@@ -9034,6 +9101,29 @@
                   "type": "array",
                   "items": {
                     "$ref": "#/components/schemas/MyProject"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/user/starred": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The projects you starred that you may still read, the latest starred first (at most 100).",
+        "operationId": "starred",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ProjectDto"
                   }
                 }
               }
@@ -10753,6 +10843,60 @@
           "truncated": {
             "type": "boolean",
             "description": "The archive has more entries than can be listed."
+          }
+        }
+      },
+      "AttentionEnvironment": {
+        "type": "object",
+        "required": [
+          "name",
+          "status",
+          "deployment"
+        ],
+        "properties": {
+          "deployment": {
+            "$ref": "#/components/schemas/Deployment",
+            "description": "Its last deployment, the one to run again or to start (the Overview's For you)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`failed` or `blocked`."
+          }
+        }
+      },
+      "AttentionFindings": {
+        "type": "object",
+        "required": [
+          "critical",
+          "high"
+        ],
+        "properties": {
+          "critical": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "high": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "AttentionMilestone": {
+        "type": "object",
+        "required": [
+          "title",
+          "due_date"
+        ],
+        "properties": {
+          "due_date": {
+            "type": "string",
+            "format": "date"
+          },
+          "title": {
+            "type": "string"
           }
         }
       },
@@ -19575,6 +19719,68 @@
           }
         }
       },
+      "ProjectAttention": {
+        "type": "object",
+        "required": [
+          "default_branch_failed",
+          "milestones",
+          "assigned_issues",
+          "review_requests",
+          "failed_schedules"
+        ],
+        "properties": {
+          "assigned_issues": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open issues assigned to the viewer (none signed out)."
+          },
+          "default_branch_failed": {
+            "type": "boolean",
+            "description": "The default branch's latest pipeline failed (false too when the viewer may not read CI)."
+          },
+          "failed_schedules": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Active schedules whose last pipeline failed, by their description (members who may push)."
+          },
+          "findings": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionFindings",
+                "description": "Open critical and high findings on the default branch (Developers and above)."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "milestones": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AttentionMilestone"
+            },
+            "description": "The active milestones with a due date, the soonest first: the reader picks the one due\nnext in their own days (the web app's `nextDue`), so its note and the date agree."
+          },
+          "production": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/AttentionEnvironment",
+                "description": "A production environment whose last deployment failed, else one whose deployment waits\n(a manual or blocked job); for those who may read the code."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "review_requests": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Open merge requests waiting for the viewer's review (none signed out)."
+          }
+        }
+      },
       "ProjectCiSettings": {
         "type": "object",
         "required": [
@@ -19644,7 +19850,9 @@
               "can_admin",
               "can_own",
               "empty_repo",
-              "redirects"
+              "redirects",
+              "star_count",
+              "starred"
             ],
             "properties": {
               "access_level": {
@@ -19688,6 +19896,15 @@
                   "type": "string"
                 },
                 "description": "Older paths that still redirect here."
+              },
+              "star_count": {
+                "type": "integer",
+                "format": "int64",
+                "description": "How many people starred it."
+              },
+              "starred": {
+                "type": "boolean",
+                "description": "The viewer starred it (never for someone signed out or a token)."
               },
               "storage_warning": {
                 "oneOf": [
@@ -22610,6 +22827,24 @@
           },
           "stage": {
             "type": "string"
+          }
+        }
+      },
+      "StarDto": {
+        "type": "object",
+        "required": [
+          "starred",
+          "star_count"
+        ],
+        "properties": {
+          "star_count": {
+            "type": "integer",
+            "format": "int64",
+            "description": "How many people starred it."
+          },
+          "starred": {
+            "type": "boolean",
+            "description": "The viewer starred it."
           }
         }
       },

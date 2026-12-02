@@ -964,3 +964,181 @@ async fn git_http_hides_private_paths(pool: sqlx::PgPool) {
     assert_eq!(status("acme/platform/nope").await, 401);
     assert_eq!(status("nobody/nothing").await, 401);
 }
+
+/// Stars: a person's own mark on a project they may read; its count for everyone; the list of
+/// one's starred projects, the latest first, without those one may no longer read.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn project_stars(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, _rep, proj, _work) = setup(&srv).await;
+    let stranger = srv.user("sam", false).await;
+    let anon = Client::new(&srv.base);
+    let star = format!("/api/v1/projects/{proj}/star");
+    let detail = format!("/api/v1/projects/{proj}");
+    let ids = |v: serde_json::Value| v.as_array().unwrap().iter().map(|p| p["id"].as_i64().unwrap()).collect::<Vec<_>>();
+
+    // none yet; dave stars it, twice: one star, his own
+    let d = owner.ok_get(&detail).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(0), &json!(false)));
+    assert_eq!(dev.put(&star, json!({})).await.1, json!({ "starred": true, "star_count": 1 }));
+    assert_eq!(dev.put(&star, json!({})).await.1["star_count"], 1);
+    assert_eq!(dev.ok_get(&detail).await["starred"], true);
+    let d = owner.ok_get(&detail).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(1), &json!(false)));
+    // a private project: a stranger cannot star it, nor tell it exists; signed out, no star at all
+    assert_eq!(stranger.put(&star, json!({})).await.0, 404);
+    assert_eq!(anon.put(&star, json!({})).await.0, 401);
+
+    // a public project: anyone signed in stars it, anyone sees the count
+    let pubg =
+        owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await["id"].as_i64().unwrap();
+    let open = owner
+        .ok_post("/api/v1/projects", json!({ "name": "Site", "path": "site", "namespace_id": pubg, "visibility": "public" }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    assert_eq!(stranger.put(&format!("/api/v1/projects/{open}/star"), json!({})).await.0, 200);
+    dev.ok_put(&format!("/api/v1/projects/{open}/star"), json!({})).await;
+    let d = anon.ok_get(&format!("/api/v1/projects/{open}")).await;
+    assert_eq!((&d["star_count"], &d["starred"]), (&json!(2), &json!(false)));
+
+    // one's starred projects, the latest first
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![open, proj]);
+    assert_eq!(ids(stranger.ok_get("/api/v1/user/starred").await), vec![open]);
+    // made private: out of the lists of those who may no longer read it
+    owner.ok_put(&format!("/api/v1/projects/{open}"), json!({ "name": "Site", "description": "", "visibility": "private" })).await;
+    assert_eq!(ids(stranger.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![proj]);
+    assert_eq!(anon.get("/api/v1/user/starred").await.0, 401);
+    // dave in a group that now requires two-factor he has not set up: that project is left out
+    // of his list, the list itself still answers
+    let other = owner
+        .ok_post("/api/v1/projects", json!({ "name": "Docs", "path": "docs", "namespace_id": pubg, "visibility": "public" }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    dev.ok_put(&format!("/api/v1/projects/{other}/star"), json!({})).await;
+    owner.ok_post(&format!("/api/v1/groups/{pubg}/members"), json!({ "username": "dave", "access_level": "developer" })).await;
+    owner
+        .ok_put(
+            &format!("/api/v1/groups/{pubg}/policy"),
+            json!({ "require_two_factor": true, "project_creation_level": "maintainer", "subgroup_creation_level": "owner" }),
+        )
+        .await;
+    assert_eq!(dev.get(&format!("/api/v1/projects/{other}")).await.1["error"], "two_factor_required");
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), vec![proj]);
+
+    // taken back
+    assert_eq!(dev.delete(&star).await.1, json!({ "starred": false, "star_count": 0 }));
+    assert_eq!(ids(dev.ok_get("/api/v1/user/starred").await), Vec::<i64>::new());
+}
+
+/// What needs attention, for the menu's notes: each part only for whoever may read its own list
+/// (code and CI: Reporters; findings: Developers; schedules: members who may push, not an
+/// administrator's bypass, which that list audits), the personal counts for the signed-in.
+#[sqlx::test(migrator = "forgust_db::MIGRATOR")]
+async fn project_attention(pool: sqlx::PgPool) {
+    let srv = TestServer::start(pool).await;
+    let (owner, dev, rep, proj, work) = setup(&srv).await;
+    let stranger = srv.user("sam", false).await;
+    let admin = srv.user("ada", true).await;
+    let anon = Client::new(&srv.base);
+    let db = &srv.state.db;
+    let url = format!("/api/v1/projects/{proj}/attention");
+    let dave = dev.ok_get("/api/v1/user").await["id"].as_i64().unwrap();
+
+    // nothing yet
+    let a = dev.ok_get(&url).await;
+    assert_eq!(a["default_branch_failed"], false);
+    assert_eq!((&a["production"], &a["milestones"]), (&json!(null), &json!([])));
+    assert_eq!((&a["assigned_issues"], &a["review_requests"], &a["failed_schedules"]), (&json!(0), &json!(0), &json!([])));
+
+    // main's latest pipeline failed; a high finding on the default branch; production waits on
+    // a manual job; a schedule whose last run is that failed pipeline
+    let failed: i64 = sqlx::query_scalar("INSERT INTO ci_pipelines (project_id, iid, ref, sha, source, status) VALUES ($1, 1000, 'main', 'abc', 'push', 'failed') RETURNING id")
+        .bind(proj)
+        .fetch_one(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO security_findings (project_id, fingerprint, report_type, scanner, severity, title, rule_id, on_default) VALUES ($1, 'f1', 'sast', 'semgrep', 'high', 'Injection', 'r1', true)")
+        .bind(proj)
+        .execute(db)
+        .await
+        .unwrap();
+    let env: i64 = sqlx::query_scalar(
+        "INSERT INTO environments (project_id, name, slug, tier) VALUES ($1, 'production', 'production', 'production') RETURNING id",
+    )
+    .bind(proj)
+    .fetch_one(db)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO deployments (project_id, iid, environment_id, ref, sha, status) VALUES ($1, 1, $2, 'main', 'abc', 'blocked')")
+        .bind(proj)
+        .bind(env)
+        .execute(db)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO ci_pipeline_schedules (project_id, description, ref, cron, last_pipeline_id) VALUES ($1, 'Nightly', 'main', '0 3 * * *', $2)")
+        .bind(proj)
+        .bind(failed)
+        .execute(db)
+        .await
+        .unwrap();
+    // three dated milestones, listed soonest first (the reader picks the next in their own days);
+    // an issue for dave; dave asked to review
+    let day = |n: i64| (chrono::Utc::now().date_naive() + chrono::Duration::days(n)).to_string();
+    owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v2.0", "due_date": day(40) })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v1.1", "due_date": day(3) })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/milestones"), json!({ "title": "v0.9", "due_date": day(-200) })).await;
+    owner.ok_post(&format!("/api/v1/projects/{proj}/issues"), json!({ "title": "Fix it", "assignee_ids": [dave] })).await;
+    push_branch(&srv, &work, "feat", "feat.txt").await;
+    let mrs = format!("/api/v1/projects/{proj}/merge_requests");
+    let mr =
+        owner.ok_post(&mrs, json!({ "source_branch": "feat", "title": "Feat", "reviewer_ids": [dave] })).await["iid"].as_i64().unwrap();
+
+    // a developer: all of it
+    let a = dev.ok_get(&url).await;
+    assert_eq!(a["default_branch_failed"], true);
+    // production with the deployment that waits, the one the Overview's For you offers to start
+    let prod = &a["production"];
+    assert_eq!((&prod["name"], &prod["status"]), (&json!("production"), &json!("blocked")));
+    assert_eq!((&prod["deployment"]["status"], &prod["deployment"]["ref"]), (&json!("blocked"), &json!("main")));
+    assert_eq!(a["findings"], json!({ "critical": 0, "high": 1 }));
+    let titles = |a: &serde_json::Value| {
+        a["milestones"].as_array().unwrap().iter().map(|m| m["title"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+    };
+    assert_eq!(titles(&a), ["v0.9", "v1.1", "v2.0"]);
+    assert_eq!(a["milestones"][1], json!({ "title": "v1.1", "due_date": day(3) }));
+    assert_eq!((&a["assigned_issues"], &a["review_requests"]), (&json!(1), &json!(1)));
+    assert_eq!(a["failed_schedules"], json!(["Nightly"]));
+    // the owner: the same, without dave's own work
+    let a = owner.ok_get(&url).await;
+    assert_eq!((&a["findings"], &a["failed_schedules"]), (&json!({ "critical": 0, "high": 1 }), &json!(["Nightly"])));
+    assert_eq!((&a["assigned_issues"], &a["review_requests"]), (&json!(0), &json!(0)));
+    // a reporter reads the code and CI, not the findings nor the schedules
+    let a = rep.ok_get(&url).await;
+    assert_eq!((&a["default_branch_failed"], &a["production"]["status"]), (&json!(true), &json!("blocked")));
+    assert_eq!((&a["findings"], &a["failed_schedules"]), (&json!(null), &json!([])));
+    assert_eq!(titles(&a), ["v0.9", "v1.1", "v2.0"]);
+    // an administrator, no member: the findings (a read), not the schedules (their list audits it)
+    let a = admin.ok_get(&url).await;
+    assert_eq!((&a["findings"]["high"], &a["failed_schedules"]), (&json!(1), &json!([])));
+    // the private project is not there for the others
+    assert_eq!(stranger.get(&url).await.0, 404);
+    assert_eq!(anon.get(&url).await.0, 404);
+
+    // dave's comment is his review: it no longer waits for him
+    dev.ok_post(&format!("{mrs}/{mr}/notes"), json!({ "body": "Looked at it." })).await;
+    assert_eq!(dev.ok_get(&url).await["review_requests"], 0);
+
+    // signed out, on a public project: what anyone may read, no personal counts
+    let open =
+        owner.ok_post("/api/v1/groups", json!({ "name": "Open", "path": "open", "visibility": "public" })).await["id"].as_i64().unwrap();
+    let site = owner
+        .ok_post("/api/v1/projects", json!({ "name": "Site", "path": "site", "namespace_id": open, "visibility": "public" }))
+        .await["id"]
+        .as_i64()
+        .unwrap();
+    let a = anon.ok_get(&format!("/api/v1/projects/{site}/attention")).await;
+    assert_eq!((&a["findings"], &a["assigned_issues"], &a["review_requests"]), (&json!(null), &json!(0), &json!(0)));
+}

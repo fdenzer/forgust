@@ -3,6 +3,7 @@
 pub mod admin;
 pub mod ai_review;
 pub mod analytics;
+pub mod attention;
 pub mod auth;
 pub mod avatars;
 pub mod awards;
@@ -90,6 +91,7 @@ pub fn router() -> Router<AppState> {
         .route("/user/webauthn/{id}", put(user::webauthn_rename))
         .route("/user/webauthn/{id}/remove", post(user::webauthn_remove))
         .route("/user/projects", get(user::my_projects))
+        .route("/user/starred", get(user::starred))
         .route("/user/project_states", get(user::my_project_states))
         .route("/user/work", get(user::work))
         .route("/user/todos", get(user::todos))
@@ -153,6 +155,8 @@ pub fn router() -> Router<AppState> {
         .route("/projects/{id}/path", post(projects::rename))
         .route("/projects/{id}/transfer", post(projects::transfer))
         .route("/projects/{id}/archive", post(projects::archive))
+        .route("/projects/{id}/star", put(projects::star).delete(projects::unstar))
+        .route("/projects/{id}/attention", get(attention::attention))
         .route("/projects/{id}/unarchive", post(projects::unarchive))
         .route("/projects/{id}/members", get(projects::members).post(projects::add_member))
         .route("/projects/{id}/members/{user_id}", delete(projects::remove_member))

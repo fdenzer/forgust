@@ -1,8 +1,8 @@
-import { Component, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
+import { Component, createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type InputHTMLAttributes, type ReactNode } from "react";
 import { Check, Copy, Eye, EyeOff, Loader2, Lock, Search, type LucideIcon } from "lucide-react";
 import { Link, NavLink } from "react-router-dom";
 import { ApiError, LEVELS, bytes } from "../api/client";
-import { Select } from "./controls";
+import { AS_TYPED, Select } from "./controls";
 import { useConfirm, type Ask } from "../shell/dialog";
 import { usePageTitle } from "../shell/title";
 
@@ -73,6 +73,10 @@ export function ErrorBox({ error }: { error: unknown }) {
 }
 
 /** Loading / error / content in one place for queries. */
+/** A query a page waits for before it shows (so that it comes in one piece): only its first
+ *  try. A server error is tried again, seconds later: the page shows without it meanwhile. */
+export const awaiting = (q: { isLoading: boolean; failureCount: number }) => q.isLoading && q.failureCount === 0;
+
 export function Q<T>({ q, children }: { q: { isLoading: boolean; error: unknown; data: T | undefined }; children: (d: T) => ReactNode }) {
   if (q.isLoading) return <Spinner />;
   if (q.error) {
@@ -151,11 +155,8 @@ export function Badge({ children }: { children: ReactNode }) {
   return <span className="badge">{children}</span>;
 }
 
-/**
- * For a field that holds what a machine reads (a username, a path, a branch, an address, a code, a
- * search): kept as typed, without a capital, a correction or a spelling check.
- */
-export const AS_TYPED = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+// AS_TYPED lives with the form controls, which use it too; fields take it from here
+export { AS_TYPED };
 
 /**
  * A password input with a button that shows what was typed, and hides it again. The button is
@@ -257,12 +258,26 @@ export function CopyField({ value }: { value: string }) {
   );
 }
 
-/** "Copy", or "Copied" for a moment, in one cell: the button keeps its width, nothing beside it moves. */
+/** "Copy", or for a moment a green check and "Copied", in one cell: the button keeps its width,
+ *  nothing beside it moves, and one fades into the other (`.copy-swap`, as `CopyIcon`). */
 export function CopyLabel({ copied }: { copied: boolean }) {
   return (
-    <span className="copy-label" data-copied={copied || undefined}>
-      <span>Copy</span>
-      <span>Copied</span>
+    <span className="copy-swap copy-label" data-copied={copied || undefined}>
+      <span className="copy-idle">Copy</span>
+      <span className="copy-done">
+        <Check size={13} aria-hidden /> Copied
+      </span>
+    </span>
+  );
+}
+
+/** A copy button's icon (`icon`, the copy sign by default), which fades into a green check for a
+ *  moment once copied, and back: the same everywhere something is copied. */
+export function CopyIcon({ copied, size, icon: Icon = Copy }: { copied: boolean; size: number; icon?: LucideIcon }) {
+  return (
+    <span className="copy-swap" data-copied={copied || undefined}>
+      <Icon size={size} className="copy-idle" aria-hidden />
+      <Check size={size} className="copy-done" aria-hidden />
     </span>
   );
 }
@@ -324,17 +339,49 @@ export function NewSecret({ token, username }: { token: string; username?: strin
   );
 }
 
-/** The top of a list page: a title, an optional line under it, actions on the right. */
+/** What the menu beside the page says of it: its section, and its entry in the section's
+ *  pages (shell/Shell.tsx, useFrameNames); nothing while the menu shows no words. */
+export const FrameNames = createContext<readonly string[]>([]);
+
+/** List titles that name a menu entry in other words: "Pipeline schedules" is Schedules. A
+ *  title from people's own words (a milestone's) never matches. */
+const TAB_TITLES: Record<string, string> = {
+  "pipeline schedules": "schedules",
+  "general settings": "general",
+  "repository settings": "repository",
+  "merge request settings": "merge requests",
+  "ci/cd settings": "ci/cd",
+  "automation settings": "automation",
+  "integration settings": "integrations",
+};
+
+/** The top of a list page: a title, an optional line under it, actions on the right. A
+ *  title that names what the frame already names ("Issues", "CI/CD settings") is left to
+ *  assistive tech: the page starts with its line and its actions. */
+/** Whether the menu beside the page names it (FrameNames): its title is then left to assistive
+ *  tech, and a list's main action goes to the end of its filter row (as GitHub puts "New
+ *  issue"), the height of the controls beside it. Not named (a phone, the menu folded), the
+ *  title shows, and the action beside it. */
+export function useNamed(title: ReactNode) {
+  const names = useContext(FrameNames);
+  const t = typeof title === "string" ? title.toLowerCase() : null;
+  return t != null && names.some((n) => t === n.toLowerCase() || TAB_TITLES[t] === n.toLowerCase());
+}
+
 export function ListHead({ title, sub, children }: { title: ReactNode; sub?: ReactNode; children?: ReactNode }) {
   // the page's title names its tab too
   usePageTitle(typeof title === "string" ? title : null);
+  const said = useNamed(title);
+  const actions = children ? <div className="list-actions">{children}</div> : null;
+  // named by the menu: the title is left to assistive tech
+  if (said && !sub && !actions) return <h1 className="visually-hidden">{title}</h1>;
   return (
     <header className="list-head">
       <div className="grow" style={{ minWidth: 0 }}>
-        <h1>{title}</h1>
+        <h1 className={said ? "visually-hidden" : undefined}>{title}</h1>
         {sub && <div className="list-sub">{sub}</div>}
       </div>
-      {children && <div className="list-actions">{children}</div>}
+      {actions}
     </header>
   );
 }
@@ -397,7 +444,7 @@ export function ShaCopy({ sha, to }: { sha: string; to?: string }) {
         aria-label="Copy the full SHA"
         onClick={() => copy(sha)}
       >
-        {copied ? <Check size={13} className="copied-icon" /> : <Copy size={13} />}
+        <CopyIcon copied={copied} size={13} />
       </button>
     </span>
   );

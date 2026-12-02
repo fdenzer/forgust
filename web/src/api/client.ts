@@ -22,6 +22,13 @@ export function setCsrf(token: string | null) {
 // arrives later, by its job).
 const MINE = /^\/(projects|groups)(\/\d+(\/(path|transfer|archive|unarchive))?)?$/;
 let onMineChanged: (() => void) | null = null;
+// Writes to a project (`/projects/<id>/…`, by its number): what needs attention in it may change
+const PROJECT_WRITE = /^\/projects\/(\d+)\//;
+let onProjectWrite: ((projectId: number) => void) | null = null;
+/** Called after each write to a project, with its id (main.tsx): its menu's notes are read again. */
+export function setOnProjectWrite(fn: (projectId: number) => void) {
+  onProjectWrite = fn;
+}
 /** Called after each write that changes the user's lists of projects or groups (main.tsx). */
 export function setOnMineChanged(fn: () => void) {
   onMineChanged = fn;
@@ -45,6 +52,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     throw new ApiError(res.status, data?.error ?? "error", data?.message ?? res.statusText);
   }
   if (method !== "GET" && MINE.test(path)) onMineChanged?.();
+  const wrote = method !== "GET" ? PROJECT_WRITE.exec(path) : null;
+  if (wrote) onProjectWrite?.(Number(wrote[1]));
   return data as T;
 }
 
@@ -86,10 +95,9 @@ export const refLink = (web: string, kind: string, ref: string, path?: string) =
  *  its name. */
 export const refName = (ref: string) => (/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(ref) ? ref.slice(0, 8) : ref);
 
-/** A project's files at `ref` (and `path`): the project's own address for the default branch's root,
- *  the Files page every way there leads to. */
-export const filesLink = (web: string, ref: string, defaultBranch: string | null | undefined, path?: string) =>
-  !path && ref === (defaultBranch ?? "main") ? web : refLink(web, "tree", ref, path);
+/** A project's files at `ref` (and `path`): the Files page, the default branch's root too, every
+ *  way there leads to; the project's own address is its Overview. */
+export const filesLink = (web: string, ref: string, path?: string) => refLink(web, "tree", ref, path);
 
 export function qs(params: Record<string, string | number | boolean | undefined | null>): string {
   const u = new URLSearchParams();
@@ -123,6 +131,19 @@ export function timeAgo(ts: number | string): string {
   for (const u of units) if (s >= u[0]) unit = u;
   const n = Math.floor(s / unit[0]);
   return `${n} ${unit[1]}${n === 1 ? "" : "s"} ago`;
+}
+
+/** `timeAgo` in a few letters, where room is short (a phone's file tree, a blame's margin):
+ *  "now", "5 min", "3 h", "19 d", "3 mo", "2 y". */
+export function shortAgo(ts: number | string): string {
+  const t = typeof ts === "number" ? ts * 1000 : Date.parse(ts);
+  const s = Math.max(0, (Date.now() - t) / 1000);
+  if (s < 60) return "now";
+  if (s < 3600) return `${Math.floor(s / 60)} min`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h`;
+  if (s < 86400 * 30) return `${Math.floor(s / 86400)} d`;
+  if (s < 86400 * 365) return `${Math.floor(s / (86400 * 30))} mo`;
+  return `${Math.floor(s / (86400 * 365))} y`;
 }
 
 /**

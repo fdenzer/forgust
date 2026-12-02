@@ -16,7 +16,7 @@ import { StatusBadge } from "./ci/Status";
 import { useConfirm, usePrompt } from "../../shell/dialog";
 import { settingsPage, type SettingsSlug } from "./settingsPages";
 import { useTopOnSwitch } from "../../shell/scroll";
-import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan } from "../../components/settings";
+import { EmptyRow, ListSection, SaveRow, SettingSwitch, useSaved, whoCan, useHashSection } from "../../components/settings";
 import { FormActions, useJustAdded } from "../../components/FormDialog";
 import { saveCiSettings, useCiSettings } from "./ciSettings";
 import { chunk } from "../../lazy";
@@ -55,52 +55,6 @@ export function ProjectSettings({ ctx, page }: { ctx: Ctx; page: string }) {
 
 /** Sections that had an anchor here before they moved to a page of their own. */
 const MOVED: Record<string, SettingsSlug> = { "#pages": "ci_cd", "#security-scanning": "automation", "#smart-view": "automation" };
-
-/**
- * Brings the section the address names (`#id`) into view once it is there: the page may show it
- * later (a page loaded on demand, its data). It keeps it in place while the sections above it
- * load and grow, until the page settles or someone scrolls. Also when the anchor changes on the
- * page: the Ctrl+K palette leads to any section.
- */
-function useHashSection() {
-  const { hash } = useLocation();
-  useEffect(() => {
-    let id: string;
-    try {
-      id = decodeURIComponent(hash.slice(1));
-    } catch {
-      // a malformed escape (`#%`) names no section
-      return;
-    }
-    if (!id) return;
-    const main = document.querySelector("main") ?? document.body;
-    let el = document.getElementById(id);
-    const place = () => el?.scrollIntoView({ block: "start" });
-    const grows = new ResizeObserver(place);
-    const appears = new MutationObserver(() => {
-      if (el || !(el = document.getElementById(id))) return;
-      appears.disconnect();
-      place();
-      grows.observe(main);
-    });
-    if (el) {
-      place();
-      grows.observe(main);
-    } else appears.observe(main, { childList: true, subtree: true });
-    const stop = () => {
-      grows.disconnect();
-      appears.disconnect();
-    };
-    const settled = window.setTimeout(stop, 3000);
-    const away = ["wheel", "touchstart", "keydown"] as const;
-    for (const ev of away) window.addEventListener(ev, stop, { once: true, passive: true });
-    return () => {
-      stop();
-      window.clearTimeout(settled);
-      for (const ev of away) window.removeEventListener(ev, stop);
-    };
-  }, [hash]);
-}
 
 function RepositorySettings({ ctx }: { ctx: Ctx }) {
   const p = ctx.p;

@@ -1141,7 +1141,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Top-level groups the viewer may see, by name; `member=true` keeps those they belong to. */
+        /**
+         * Top-level groups the viewer may see, by name; `member=true` keeps those they belong to.
+         *     With `search`, the groups at any depth whose name or full path has it, subgroups too.
+         */
         get: operations["list_top"];
         put?: never;
         /** Create a top-level group, or a subgroup of `parent_id` (who may create subgroups there); the creator owns it. Not bots. */
@@ -2041,6 +2044,28 @@ export interface paths {
         put?: never;
         /** Archive the project: read-only for everyone until its Owner unarchives it. */
         post: operations["archive"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/projects/{id}/attention": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What needs attention in a project now, for its menu and its Overview's For you: the default
+         *     branch's pipeline when it failed, production when it failed or waits, critical and high
+         *     findings, the dated milestones, your assigned issues and review requests, failing schedules.
+         *     Each part only for whoever may read its list.
+         */
+        get: operations["attention"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -4495,6 +4520,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/projects/{id}/star": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Star a project: it comes first in your switcher and on your Projects page, and counts in its stars (not from a CI job). */
+        put: operations["star"];
+        post?: never;
+        /** Take your star back from a project. */
+        delete: operations["unstar"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects/{id}/storage": {
         parameters: {
             query?: never;
@@ -5185,6 +5228,23 @@ export interface paths {
         };
         /** Projects you have a role in, with that role, most recently active first; `search` filters by path. */
         get: operations["my_projects"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/user/starred": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The projects you starred that you may still read, the latest starred first (at most 100). */
+        get: operations["starred"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6008,6 +6068,24 @@ export interface components {
             path: string;
             /** @description The archive has more entries than can be listed. */
             truncated: boolean;
+        };
+        AttentionEnvironment: {
+            /** @description Its last deployment, the one to run again or to start (the Overview's For you). */
+            deployment: components["schemas"]["Deployment"];
+            name: string;
+            /** @description `failed` or `blocked`. */
+            status: string;
+        };
+        AttentionFindings: {
+            /** Format: int64 */
+            critical: number;
+            /** Format: int64 */
+            high: number;
+        };
+        AttentionMilestone: {
+            /** Format: date */
+            due_date: string;
+            title: string;
         };
         AuditCatalogue: {
             events: components["schemas"]["EventType"][];
@@ -8844,6 +8922,29 @@ export interface components {
             projects: components["schemas"]["ProjectDto"][];
             username: string;
         };
+        ProjectAttention: {
+            /**
+             * Format: int64
+             * @description Open issues assigned to the viewer (none signed out).
+             */
+            assigned_issues: number;
+            /** @description The default branch's latest pipeline failed (false too when the viewer may not read CI). */
+            default_branch_failed: boolean;
+            /** @description Active schedules whose last pipeline failed, by their description (members who may push). */
+            failed_schedules: string[];
+            findings?: components["schemas"]["AttentionFindings"] | null;
+            /**
+             * @description The active milestones with a due date, the soonest first: the reader picks the one due
+             *     next in their own days (the web app's `nextDue`), so its note and the date agree.
+             */
+            milestones: components["schemas"]["AttentionMilestone"][];
+            production?: components["schemas"]["AttentionEnvironment"] | null;
+            /**
+             * Format: int64
+             * @description Open merge requests waiting for the viewer's review (none signed out).
+             */
+            review_requests: number;
+        };
         ProjectCiSettings: {
             /** @description Cancel older pipelines of a branch when a new commit's pipeline starts. */
             auto_cancel_redundant: boolean;
@@ -8888,6 +8989,13 @@ export interface components {
             pull_mirror?: string | null;
             /** @description Older paths that still redirect here. */
             redirects: string[];
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /** @description The viewer starred it (never for someone signed out or a token). */
+            starred: boolean;
             storage_warning?: components["schemas"]["Warning"] | null;
         };
         ProjectDto: {
@@ -9894,6 +10002,15 @@ export interface components {
         StageStats: {
             duration: components["schemas"]["Spread"];
             stage: string;
+        };
+        StarDto: {
+            /**
+             * Format: int64
+             * @description How many people starred it.
+             */
+            star_count: number;
+            /** @description The viewer starred it. */
+            starred: boolean;
         };
         StartBody: {
             /** @description Target paths changed after the dry run (row id → path). */
@@ -12027,6 +12144,11 @@ export interface operations {
             path: {
                 /** @description Only the groups you belong to (yours, not every one you may see). */
                 member: boolean;
+                /**
+                 * @description The groups at any depth whose name or full path has it, the closest first (at most 20):
+                 *     a group picker's suggestions.
+                 */
+                search: string;
             };
             cookie?: never;
         };
@@ -13555,6 +13677,25 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    attention: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectAttention"];
+                };
             };
         };
     };
@@ -17386,6 +17527,44 @@ export interface operations {
             };
         };
     };
+    star: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarDto"];
+                };
+            };
+        };
+    };
+    unstar: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StarDto"];
+                };
+            };
+        };
+    };
     storage: {
         parameters: {
             query?: never;
@@ -18371,6 +18550,25 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MyProject"][];
+                };
+            };
+        };
+    };
+    starred: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDto"][];
                 };
             };
         };
