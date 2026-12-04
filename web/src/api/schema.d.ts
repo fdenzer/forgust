@@ -6693,6 +6693,14 @@ export interface components {
              */
             older_than_days?: number | null;
         };
+        /** @description An issue a merge request closes. */
+        ClosedIssue: {
+            /** Format: int64 */
+            iid: number;
+            /** @description opened or closed */
+            state: string;
+            title: string;
+        };
         CodeChunk: {
             /** @description One HTML string per line, syntax highlighted, the matches in `<mark>`. */
             lines: string[];
@@ -7219,6 +7227,15 @@ export interface components {
             user_id?: number | null;
             username?: string | null;
         };
+        /** @description A deployment, with the pipeline and the merge request it came from. */
+        DeploymentRow: components["schemas"]["Deployment"] & {
+            merge_request?: components["schemas"]["MrRef"] | null;
+            /**
+             * Format: int64
+             * @description The pipeline of its job.
+             */
+            pipeline_iid?: number | null;
+        };
         DescriptionTemplate: {
             content: string;
             /** @description The file name without `.md`; `Default` fills new descriptions by itself. */
@@ -7313,7 +7330,7 @@ export interface components {
         };
         EnvironmentDetail: components["schemas"]["Environment"] & {
             can_stop: boolean;
-            deployments: components["schemas"]["Deployment"][];
+            deployments: components["schemas"]["DeploymentRow"][];
             protected: boolean;
         };
         EnvironmentRow: components["schemas"]["EnvironmentSummary"] & {
@@ -7967,6 +7984,11 @@ export interface components {
         JobEnvironment: {
             /** @description start, prepare, stop, verify or access. */
             action: string;
+            /**
+             * Format: int64
+             * @description The environment's page, once it exists (its first deployment makes it).
+             */
+            id?: number | null;
             name: string;
             url?: string | null;
         };
@@ -8584,6 +8606,8 @@ export interface components {
             /** @description Reporter+: may write (and reads) internal comments. */
             can_comment_internal: boolean;
             can_edit: boolean;
+            /** @description The issues its description closes when it merges (`Closes #12`), those the viewer may see. */
+            closes_issues: components["schemas"]["ClosedIssue"][];
             /** @description Sanitized HTML of the description (Markdown). */
             description_html: string;
             labels: components["schemas"]["Label"][];
@@ -8627,6 +8651,14 @@ export interface components {
             labels: components["schemas"]["Label"][];
             reviewers: components["schemas"]["Reviewer"][];
             stack?: components["schemas"]["StackBadge"] | null;
+        };
+        /** @description A merge request as a link names it: `!12 Fix the login`, with its state. */
+        MrRef: {
+            /** Format: int64 */
+            iid: number;
+            /** @description opened, merged, closed or locked */
+            state: string;
+            title: string;
         };
         /** @description What a merge request's pipeline finds, against the default branch. */
         MrSecurity: {
@@ -9078,6 +9110,7 @@ export interface components {
             duration?: number | null;
             /** @description Latest attempt of each job, plus older attempts with `retried: true`. */
             jobs: components["schemas"]["JobDto"][];
+            merge_request?: components["schemas"]["MrRef"] | null;
             /** @description Stage names in order (only stages that have jobs). */
             stages: string[];
             upstream?: components["schemas"]["PipelineLink"] | null;
