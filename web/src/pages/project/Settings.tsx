@@ -1,7 +1,7 @@
 import { useEffect, useState, type ChangeEvent, type ComponentType, type FormEvent } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, timeAgo, type S, bytes } from "../../api/client";
+import { api, plural, timeAgo, type S, bytes } from "../../api/client";
 import { AS_TYPED, Badge, Section, ErrorBox, Field, FieldGroup, Q, VisibilitySelect, ListHead, NotFound, PasswordInput, Tile, QuotaBar, useFormRun } from "../../components/ui";
 import { AvatarUpload } from "../../components/AvatarUpload";
 import { Segmented, Select, Switch } from "../../components/controls";
@@ -149,7 +149,7 @@ function MergeChecksForm({ ctx, initial }: { ctx: Ctx; initial: S["ProjectCiSett
 function AutomationSettings({ ctx }: { ctx: Ctx }) {
   return (
     <div className="stack settings-page">
-      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates and AI review." />
+      <ListHead title="Automation settings" sub="Built-in security scanning, dependency updates, AI review and the Forgust bot." />
       <Section
         id="security-scanning"
         title="Security scanning"
@@ -170,6 +170,13 @@ function AutomationSettings({ ctx }: { ctx: Ctx }) {
         description="People who can push ask a model for a review of a merge request; its comments are posted by a bot of the project, which never approves."
       >
         <AiReview ctx={ctx} />
+      </Section>
+      <Section
+        id="bot"
+        title="Forgust bot"
+        description="Commands written in comments, such as /label ~bug, /assign @alice or /merge, carried out by a bot that joins the project as a Developer."
+      >
+        <Bot ctx={ctx} />
       </Section>
       <Section
         id="smart-view"
@@ -214,6 +221,75 @@ function SmartViewSettingForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S[
       </p>
     </div>
   );
+}
+
+function Bot({ ctx }: { ctx: Ctx }) {
+  const qc = useQueryClient();
+  const key = ["bot", ctx.p.id];
+  const q = useQuery({ queryKey: key, queryFn: () => api.get<S["BotStatus"]>(`/projects/${ctx.p.id}/bot`) });
+  // the composer's commands come and go with the bot
+  const saved = () => {
+    qc.invalidateQueries({ queryKey: key });
+    qc.invalidateQueries({ queryKey: ["bot-commands", ctx.p.id] });
+  };
+  return <Q q={q}>{(s) => <BotForm ctx={ctx} initial={s} onSaved={saved} />}</Q>;
+}
+
+function BotForm({ ctx, initial, onSaved }: { ctx: Ctx; initial: S["BotStatus"]; onSaved: () => void }) {
+  if (!initial.available && !initial.enabled) return <div className="muted small">This instance does not offer the Forgust bot.</div>;
+  return (
+    <div className="stack">
+      <SettingSwitch
+        checked={initial.enabled}
+        onSave={async (on) => {
+          await api.put(`/projects/${ctx.p.id}/bot`, { enabled: on });
+          onSaved();
+        }}
+      >
+        Run the commands written in comments
+      </SettingSwitch>
+      {initial.enabled && (
+        <>
+          {initial.config_error && (
+            <div className="alert error">
+              No command runs: <code>{initial.config_path}</code> on the default branch cannot be used ({initial.config_error}).
+            </div>
+          )}
+          <p className="small muted" style={{ margin: 0 }}>
+            <code>@{initial.username}</code> is a member of the project. A command is a line of a comment on an issue or a merge request:{" "}
+            {initial.commands.map((c, i) => (
+              <span key={c}>
+                {i > 0 && ", "}
+                <code>/{c}</code>
+              </span>
+            ))}
+            . People run the commands for what they could do from the page; <code>{initial.config_path}</code> on the target branch lets
+            more people run some of them, or turns them off.
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            {botLabels(initial.label_rules)} Rules under <code>[labels]</code> in <code>{initial.config_path}</code> label merge requests
+            by the paths they change, by their size and by the type of their title (<code>fix: …</code>).
+          </p>
+          <p className="small muted" style={{ margin: 0 }}>
+            {initial.reviewers ? "It asks for the review of merge requests." : "It asks nobody to review yet."} Rules under{" "}
+            <code>[reviewers]</code> have it ask the code owners of the changed files, then people or groups in turn, when a merge request
+            is ready.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+/** What the rules on the default branch label merge requests by. */
+function botLabels(r: S["BotLabelRules"]): string {
+  const by = [
+    r.paths > 0 && `the paths they change (${plural(r.paths, "label")})`,
+    r.size && "their size",
+    r.title > 0 && `the type of their title (${plural(r.title, "type")})`,
+  ].filter(Boolean);
+  if (by.length === 0) return "It labels no merge request yet.";
+  return `It labels merge requests by ${by.join(", ")}.`;
 }
 
 function AiReview({ ctx }: { ctx: Ctx }) {

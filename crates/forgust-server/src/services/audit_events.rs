@@ -357,6 +357,32 @@ pub const EVENTS: &[EventType] = &[
     e("sbom_on_tags_disabled", BUILTIN, P, &[], "SBOMs on new tags turned off for the project."),
     e("security_finding_dismissed", BUILTIN, P, &["finding", "reason"], "A security finding was dismissed."),
     e("security_finding_reopened", BUILTIN, P, &["finding"], "A dismissed security finding was reopened."),
+    e("bot_enabled", BUILTIN, P, &[], "The Forgust bot turned on for the project."),
+    e("bot_disabled", BUILTIN, P, &[], "The Forgust bot turned off for the project."),
+    e("bot_group_default", BUILTIN, N, &["enabled", "projects"], "A group turned the Forgust bot on or off for its projects."),
+    e(
+        "bot_command",
+        BUILTIN,
+        P,
+        &["command", "args", "by", "issue", "merge_request", "outcome", "reason"],
+        "The Forgust bot ran a command written in a comment (`/label ~bug`): the principal is the bot, `by` the user who wrote it, \
+         `outcome` `done` or `refused` (with the `reason`).",
+    ),
+    e(
+        "bot_labels",
+        BUILTIN,
+        P,
+        &["merge_request", "added", "removed"],
+        "The Forgust bot labeled a merge request by the rules of `.forgust/bot.toml` (changed paths, size, the title's type).",
+    ),
+    e(
+        "bot_reviewers",
+        BUILTIN,
+        P,
+        &["merge_request", "reviewers", "code_owners"],
+        "The Forgust bot asked for the review of a merge request by the `[reviewers]` rules of `.forgust/bot.toml`: `reviewers` are \
+         the usernames it chose, `code_owners` those of them who own a changed file.",
+    ),
     e("ai_review_enabled", BUILTIN, P, &[], "AI review turned on for the project."),
     e("ai_review_disabled", BUILTIN, P, &[], "AI review turned off for the project."),
     e("ai_review_requested", BUILTIN, P, &["merge_request", "pipeline_id"], "An AI review of a merge request was asked for."),
