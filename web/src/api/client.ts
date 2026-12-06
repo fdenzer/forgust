@@ -103,9 +103,11 @@ export const ancestors = (path: string) => {
 export const refLink = (web: string, kind: string, ref: string, path?: string) =>
   `${web}/-/${kind}/${encPath(ref)}${path ? `/${encPath(path)}` : ""}`;
 
+/** A whole commit id, SHA-1 or SHA-256. */
+export const isFullSha = (s: string) => /^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(s);
 /** A ref as it is shown: a commit by its first 8 characters, as everywhere; a branch or a tag by
  *  its name. */
-export const refName = (ref: string) => (/^[0-9a-f]{40}$|^[0-9a-f]{64}$/.test(ref) ? ref.slice(0, 8) : ref);
+export const refName = (ref: string) => (isFullSha(ref) ? ref.slice(0, 8) : ref);
 
 /** A project's files at `ref` (and `path`): the Files page, the default branch's root too, every
  *  way there leads to; the project's own address is its Overview. */
