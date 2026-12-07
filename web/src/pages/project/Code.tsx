@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-quer
 import { useWindowVirtualizer } from "@tanstack/react-virtual";
 import { ancestors, api, bytes, parentOf, qs, refLink, refName, shortAgo, timeAgo, type S, filesLink } from "../../api/client";
 import { Avatar, Badge, COPY_FAILED_MS, CopyField, CopyIcon, GitPerson, Q, useCopy, type Copied } from "../../components/ui";
+import { FilePreview } from "../../components/FilePreview";
 import { Menu as BMenu } from "@base-ui/react/menu";
 import { Popover, Segmented, Select } from "../../components/controls";
 import { type Ctx } from "./Project";
@@ -867,12 +868,17 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
       <Q q={b}>
         {(blob) => {
           const text = !blob.binary && !blob.too_large && !blob.lfs && !blob.image;
-          const shown: View = blame && text ? "blame" : blob.markdown_html && view === "preview" ? "preview" : "code";
+          // a Preview: Markdown's, a model's (within its size, its LFS object uploaded) or a
+          // table's (a text file); a binary model has no Code to show
+          const previewable = !!blob.markdown_html || !!blob.preview;
           const views: { value: View; label: string }[] = [
-            ...(blob.markdown_html ? [{ value: "preview" as const, label: "Preview" }] : []),
-            { value: "code", label: "Code" },
+            ...(previewable ? [{ value: "preview" as const, label: "Preview" }] : []),
+            ...(text || !previewable ? [{ value: "code" as const, label: "Code" }] : []),
             ...(text ? [{ value: "blame" as const, label: "Blame" }] : []),
           ];
+          // the view asked for when the file has it, else its first
+          const wanted: View = blame ? "blame" : view;
+          const shown: View = views.some((v) => v.value === wanted) ? wanted : views[0].value;
           const preview = shown === "preview";
           return (
             <div className="card blob">
@@ -900,7 +906,7 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 <BlockChip ctx={ctx} path={res.path} />
                 <div className="spacer" />
                 <span className="blob-view-tools">
-                  {preview && <Outline html={blob.markdown_html!} />}
+                  {preview && blob.markdown_html && <Outline html={blob.markdown_html} />}
                   {text && !preview && (
                     <button className={`icon-btn ${wrap ? "on" : ""}`} onClick={() => setWrap(!wrap)} aria-pressed={wrap} title="Wrap long lines" aria-label="Wrap long lines">
                       <WrapText size={16} />
@@ -943,8 +949,10 @@ function BlobView({ ctx, res, blame }: { ctx: Ctx; res: S["RefResolved"]; blame:
                 <BlobMore ctx={ctx} res={res} name={blob.name} text={text} raw={raw} onCopy={copy} onOpen={prefetchRaw} copied={copied} onCopyLink={() => copyLink(permalink())} linkCopied={linkCopied} />
               </div>
               {lastCommit && <FileCommit ctx={ctx} c={lastCommit} />}
-              {preview ? (
-                <Markdown className="markdown blob-body" html={blob.markdown_html!} />
+              {preview && blob.markdown_html ? (
+                <Markdown className="markdown blob-body" html={blob.markdown_html} />
+              ) : preview && blob.preview ? (
+                <FilePreview preview={blob.preview} url={refLink(ctx.web, "raw", res.commit, res.path)} root={refLink(ctx.web, "raw", res.commit)} name={blob.name} />
               ) : blob.image && (!blob.lfs || blob.lfs.stored) ? (
                 <div className="blob-body" style={{ textAlign: "center" }}>
                   <img src={raw} alt={blob.name} style={{ maxWidth: "100%" }} />
