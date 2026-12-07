@@ -9420,7 +9420,7 @@
         "tags": [
           "user"
         ],
-        "summary": "Your personal access tokens, newest first, revoked ones included (never the secrets).",
+        "summary": "Your personal access tokens, newest first (never the secrets), archived ones included. Revoked\nones move to the archive 7 days after revocation, expired ones 45 days after expiry: each call\nmoves those whose time is up (`archived_at`). Nothing is deleted but by its owner.",
         "operationId": "list_tokens",
         "responses": {
           "200": {
@@ -9473,6 +9473,18 @@
         ],
         "summary": "Revoke one of your personal access tokens (needs a signed-in browser session of the account).",
         "operationId": "revoke_token",
+        "responses": {
+          "200": {}
+        }
+      }
+    },
+    "/api/v1/user/tokens/{id}/remove": {
+      "post": {
+        "tags": [
+          "user"
+        ],
+        "summary": "Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in\nbrowser session of the account); the audit log keeps its name and prefix. A token that still\nworks is revoked first, so it is 404 here.",
+        "operationId": "remove_token",
         "responses": {
           "200": {}
         }
@@ -10010,6 +10022,22 @@
           "created_at"
         ],
         "properties": {
+          "archived_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it moved to the archive of its owner's list."
+          },
+          "archives_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "When it moves there: [`REVOKED_ARCHIVE_DAYS`] after revocation or\n[`EXPIRED_ARCHIVE_DAYS`] after expiry, whichever is first. None once\narchived, and for a live token without an expiry date."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -10046,11 +10074,25 @@
           "revoked": {
             "type": "boolean"
           },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
           "scopes": {
             "type": "array",
             "items": {
               "type": "string"
             }
+          },
+          "token_prefix": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The secret's first characters (`fgpat-` and 8 more), to tell tokens\napart; None for tokens made before it was kept."
           },
           "user_id": {
             "type": "integer",
