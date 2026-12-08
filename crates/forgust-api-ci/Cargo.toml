@@ -1,0 +1,25 @@
+[package]
+name = "forgust-api-ci"
+description = "CI, analytics and project integration endpoints"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+
+forgust-db.workspace = true
+forgust-storage.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+time.workspace = true
+forgust-server-core.workspace = true
+axum = { version = "0.8", features = ["macros", "multipart"] }
+utoipa = { version = "6", features = ["chrono"] }
+globset = "0.4"
+url = "2"

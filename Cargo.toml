@@ -10,6 +10,11 @@ repository = "https://github.com/forgust-dev/forgust"
 publish = false
 
 [workspace.dependencies]
+forgust-api-v4 = { path = "crates/forgust-api-v4" }
+forgust-api-ci = { path = "crates/forgust-api-ci" }
+forgust-api-projects = { path = "crates/forgust-api-projects" }
+forgust-api-accounts = { path = "crates/forgust-api-accounts" }
+forgust-server-core = { path = "crates/forgust-server-core" }
 forgust-db = { path = "crates/forgust-db" }
 forgust-storage = { path = "crates/forgust-storage" }
 forgust-diff = { path = "crates/forgust-diff" }

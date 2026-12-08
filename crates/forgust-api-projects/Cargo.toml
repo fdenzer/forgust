@@ -1,0 +1,29 @@
+[package]
+name = "forgust-api-projects"
+description = "Repository, review and collaboration endpoints"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+forgust-db.workspace = true
+forgust-storage.workspace = true
+forgust-assay.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+futures.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tokio-stream.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+tracing.workspace = true
+sqlx.workspace = true
+time.workspace = true
+forgust-server-core.workspace = true
+axum = { version = "0.8", features = ["macros", "multipart"] }
+utoipa = { version = "6", features = ["chrono"] }
+mime_guess = "2"

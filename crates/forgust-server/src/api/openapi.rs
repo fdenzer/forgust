@@ -168,7 +168,12 @@ mod committed {
     /// `.route(...)`.
     #[test]
     fn every_route_is_documented() {
-        let src = include_str!("mod.rs");
+        let src = concat!(
+            include_str!("mod.rs"),
+            include_str!("../../../forgust-api-accounts/src/lib.rs"),
+            include_str!("../../../forgust-api-projects/src/lib.rs"),
+            include_str!("../../../forgust-api-ci/src/lib.rs"),
+        );
         let doc = serde_json::to_value(super::document()).unwrap();
         let method = regex::Regex::new(r"\b(get|post|put|patch|delete)\(").unwrap();
         let (mut missing, mut unsummed) = (Vec::new(), Vec::new());

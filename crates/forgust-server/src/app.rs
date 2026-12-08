@@ -35,16 +35,10 @@ pub async fn connect(cfg: &Config) -> anyhow::Result<sqlx::PgPool> {
 /// URL as it is.
 fn with_ca(url: &str, ca_pem: Option<Vec<u8>>) -> anyhow::Result<Option<sqlx::postgres::PgConnectOptions>> {
     let Some(pem) = ca_pem else { return Ok(None) };
-    if names_root_cert(url) {
+    if crate::backup::names_root_cert(url) {
         return Ok(None);
     }
     Ok(Some(url.parse::<sqlx::postgres::PgConnectOptions>()?.ssl_root_cert_from_pem(pem)))
-}
-
-/// Whether a database URL, or the environment, already says which authorities to trust.
-pub(crate) fn names_root_cert(url: &str) -> bool {
-    std::env::var_os("PGSSLROOTCERT").is_some()
-        || url::Url::parse(url).is_ok_and(|u| u.query_pairs().any(|(k, _)| k == "sslrootcert" || k == "ssl-root-cert" || k == "ssl-ca"))
 }
 
 pub async fn migrate(pool: &sqlx::PgPool) -> anyhow::Result<()> {
@@ -261,7 +255,7 @@ pub fn router(state: AppState) -> Router {
         // OIDC discovery for CI id_tokens
         .merge(crate::ci::oidc::router())
         // the MCP server and its OAuth sign-in (ADR-0025)
-        .merge(crate::oauth::router())
+        .merge(crate::oauth::router(axum::routing::post(crate::mcp::post).get(crate::mcp::get)))
         .fallback(crate::web::fallback)
         .layer(middleware::from_fn_with_state(state.clone(), security_headers))
         // Pages sites (their own hosts, their own headers): before anything else

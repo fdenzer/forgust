@@ -1,0 +1,31 @@
+[package]
+name = "forgust-api-accounts"
+description = "Account, group, project and instance administration endpoints"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+forgust-db.workspace = true
+forgust-storage.workspace = true
+anyhow.workspace = true
+bytes.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+sqlx.workspace = true
+time.workspace = true
+forgust-server-core.workspace = true
+axum = { version = "0.8", features = ["macros", "multipart"] }
+axum-extra = { version = "0.12", features = ["cookie", "typed-header"] }
+utoipa = { version = "6", features = ["chrono"] }
+webauthn-rs = { version = "0.6.2", features = ["conditional-ui", "danger-allow-state-serialisation"] }
+russh = "0.66"
+globset = "0.4"
+percent-encoding = "2"
+url = "2"
