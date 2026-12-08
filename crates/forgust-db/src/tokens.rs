@@ -217,6 +217,19 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
     .await
 }
 
+/// A personal access token by its hash, revoked and expired ones too: for a
+/// token to describe itself, and for why one was refused.
+pub async fn pat_by_hash(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<AccessToken>> {
+    sqlx::query_as!(
+        AccessToken,
+        "SELECT id, user_id, name, scopes, expires_at, revoked, last_used_at, created_at, mcp_used_at FROM personal_access_tokens
+         WHERE token_hash = $1",
+        hash
+    )
+    .fetch_optional(e)
+    .await
+}
+
 /// Revoke every live personal access token of a user; how many were live.
 pub async fn revoke_all_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
     Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked", user_id)
