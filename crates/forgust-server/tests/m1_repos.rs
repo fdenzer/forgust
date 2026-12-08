@@ -698,13 +698,21 @@ async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
 
     // the owner deletes inactive ones, archived or not; a live one is revoked first
     assert_eq!(owner.post(&format!("/api/v1/user/tokens/{}/remove", ids["live"]), json!({})).await.0, 404);
+    let remove = format!("/api/v1/user/tokens/{}/remove", ids["revoked-8d"]);
+    let other = srv.user("mallory", false).await;
+    assert_eq!(other.post(&remove, json!({})).await.0, 404);
+    assert!(find(&owner.ok_get("/api/v1/user/tokens").await, "revoked-8d")["revoked"].as_bool().unwrap());
+    let api = owner.ok_post("/api/v1/user/tokens", json!({ "name": "api", "scopes": ["api"] })).await;
+    let with_pat = Client::with_token(&srv.base, api["token"].as_str().unwrap());
+    assert_eq!(with_pat.post(&remove, json!({})).await.0, 403);
+    assert!(find(&owner.ok_get("/api/v1/user/tokens").await, "revoked-8d")["revoked"].as_bool().unwrap());
     for name in ["revoked-8d", "expired-44d"] {
         owner.ok_post(&format!("/api/v1/user/tokens/{}/remove", ids[name]), json!({})).await;
     }
     let list = owner.ok_get("/api/v1/user/tokens").await;
     let mut names: Vec<&str> = list.as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
     names.sort();
-    assert_eq!(names, ["both", "expired-46d", "live", "revoked-6d"]);
+    assert_eq!(names, ["api", "both", "expired-46d", "live", "revoked-6d"]);
 
     let removed = srv.audit_events("token_removed").await;
     let mut gone: Vec<(String, String)> =

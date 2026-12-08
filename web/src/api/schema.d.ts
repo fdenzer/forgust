@@ -5517,8 +5517,8 @@ export interface paths {
         put?: never;
         /**
          * Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in
-         *     browser session of the account); the audit log keeps its name and prefix. A token that still
-         *     works is revoked first, so it is 404 here.
+         *     browser session of the account); the audit log keeps its name and prefix. Live tokens and
+         *     expired tokens with an unexpired OAuth refresh token return 404 until revoked.
          */
         post: operations["remove_token"];
         delete?: never;
@@ -5886,6 +5886,8 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at?: string | null;
+            /** @description In token lists, whether an unexpired OAuth refresh token is associated with this unrevoked token. */
+            has_unexpired_refresh_token: boolean;
             /** Format: int64 */
             id: number;
             /** Format: date-time */

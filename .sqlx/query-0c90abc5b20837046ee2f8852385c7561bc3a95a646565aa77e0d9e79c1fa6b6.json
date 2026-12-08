@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "DELETE FROM personal_access_tokens\n          WHERE id = $1 AND user_id = $2 AND (revoked OR expires_at <= now())\n         RETURNING id, name, token_prefix",
+  "query": "DELETE FROM personal_access_tokens t\n          WHERE id = $1 AND user_id = $2\n            AND (revoked OR (expires_at <= now() AND NOT EXISTS (\n                SELECT 1 FROM oauth_refresh_tokens r\n                 WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now()\n            )))\n         RETURNING id, name, token_prefix",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       true
     ]
   },
-  "hash": "4b3d8b9a215035675f0f711a0aecd6c053b781d8e59c7acd91448bbc215ef7fa"
+  "hash": "0c90abc5b20837046ee2f8852385c7561bc3a95a646565aa77e0d9e79c1fa6b6"
 }

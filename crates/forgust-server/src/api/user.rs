@@ -485,8 +485,8 @@ pub async fn revoke_token(State(state): State<AppState>, SignedIn(u, p): SignedI
 }
 
 /// Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in
-/// browser session of the account); the audit log keeps its name and prefix. A token that still
-/// works is revoked first, so it is 404 here.
+/// browser session of the account); the audit log keeps its name and prefix. Live tokens and
+/// expired tokens with an unexpired OAuth refresh token return 404 until revoked.
 #[utoipa::path(post, path = "/api/v1/user/tokens/{id}/remove", responses((status = 200)), tag = "user")]
 pub async fn remove_token(State(state): State<AppState>, SignedIn(u, p): SignedIn, Path(id): Path<i64>) -> ApiResult<Json<Value>> {
     require_interactive(&u, &p)?;

@@ -406,8 +406,9 @@ function Tokens() {
           <Q q={list}>
             {(tokens) => {
               const expired = (t: S["AccessToken"]) => !!t.expires_at && Date.parse(t.expires_at) <= Date.now();
-              const active = tokens.filter((t) => !t.revoked && !expired(t));
-              const inactive = tokens.filter((t) => (t.revoked || expired(t)) && !t.archived_at);
+              const isActive = (t: S["AccessToken"]) => !t.revoked && (!expired(t) || t.has_unexpired_refresh_token);
+              const active = tokens.filter((t) => !t.archived_at && isActive(t));
+              const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));
               const archived = tokens.filter((t) => t.archived_at);
               const row = (t: S["AccessToken"], extra: ReactNode, action: ReactNode) => (
                 <div className={"item" + fresh.fresh(t.id)} key={t.id}>
@@ -425,7 +426,9 @@ function Tokens() {
                   ) : (
                     t.expires_at && (
                       <span className="small faint">
-                        {expired(t) ? "expired" : "expires"} {new Date(t.expires_at).toLocaleDateString()}
+                        {expired(t) && t.has_unexpired_refresh_token
+                          ? "Access token expired · client can refresh"
+                          : `${expired(t) ? "expired" : "expires"} ${new Date(t.expires_at).toLocaleDateString()}`}
                       </span>
                     )
                   )}
