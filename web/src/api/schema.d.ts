@@ -5465,6 +5465,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/user/tokens/self": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The personal access token this request is made with: its name, scopes,
+         *     expiry and last use (GitLab's `personal_access_tokens/self`). Any scope
+         *     may ask, so a CI script with a `read_repository` token can warn before it
+         *     expires; a browser session has no token to describe.
+         */
+        get: operations["token_self"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/user/tokens/{id}": {
         parameters: {
             query?: never;
@@ -19219,6 +19241,31 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["NewToken"];
                 };
+            };
+        };
+    };
+    token_self: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AccessToken"];
+                };
+            };
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

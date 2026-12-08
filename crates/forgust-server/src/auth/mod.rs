@@ -201,6 +201,38 @@ pub async fn principal_from_token(state: &AppState, token: &str) -> Result<Optio
     Ok(None)
 }
 
+/// The route where a personal access token describes itself (see [`Viewer`]).
+pub const TOKEN_SELF_ROUTE: &str = "/api/v1/user/tokens/self";
+
+/// The token a request carries in `PRIVATE-TOKEN` or `Authorization: Bearer`.
+pub fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("private-token")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
+        .map(str::trim)
+}
+
+/// Why a token that [`principal_from_token`] turned down fails: a personal
+/// access token still on record says whether it was revoked or has expired
+/// (its holder knows it was real); anything else is just unauthorized.
+pub async fn token_refusal(state: &AppState, token: &str) -> Result<ApiError, ApiError> {
+    if !token.starts_with(crypto::prefix::PERSONAL) {
+        return Ok(ApiError::Unauthorized);
+    }
+    let Some(t) = forgust_db::tokens::pat_by_hash(&state.db, &crypto::token_hash(token)).await? else {
+        return Ok(ApiError::Unauthorized);
+    };
+    Ok(if t.revoked {
+        ApiError::TokenRefused("token revoked")
+    } else if t.expires_at.is_some_and(|at| at <= chrono::Utc::now()) {
+        ApiError::TokenRefused("token expired")
+    } else {
+        // on record and current: its user is blocked or deleted, which stays unsaid
+        ApiError::Unauthorized
+    })
+}
+
 /// Sent by the web app on requests made within a minute of the person's last
 /// click, key or scroll: only those keep a session from going idle. What a page
 /// does by itself (polls, refetches after a live event, the event stream,
@@ -210,13 +242,6 @@ pub const ACTIVE_HEADER: &str = "x-forgust-active";
 /// Whether the person is behind this request (see [`ACTIVE_HEADER`]).
 pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
-}
-
-fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get("private-token")
-        .and_then(|v| v.to_str().ok())
-        .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
 }
 
 enum Credential {
@@ -229,7 +254,9 @@ async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>,
         return Ok(Some(Credential::Token(p.clone())));
     }
     if let Some(token) = header_token(&parts.headers) {
-        let p = principal_from_token(state, token.trim()).await?.ok_or(ApiError::Unauthorized)?;
+        let Some(p) = principal_from_token(state, token).await? else {
+            return Err(token_refusal(state, token).await?);
+        };
         return Ok(Some(Credential::Token(p)));
     }
     let jar = CookieJar::from_headers(&parts.headers);
@@ -261,7 +288,9 @@ impl FromRequestParts<AppState> for Viewer {
         match identify(parts, state).await? {
             None => Ok(Viewer(Principal::Anonymous)),
             Some(Credential::Token(p)) => {
-                let ok = if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
+                // a personal access token may always read about itself, whatever its scopes
+                let about_itself = read_only && matches!(p, Principal::User { scopes: Some(_), .. }) && route_of(parts) == TOKEN_SELF_ROUTE;
+                let ok = about_itself || if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
                 if !ok || matches!(p, Principal::DeployToken { .. } | Principal::Job { .. }) {
                     refused(state, parts, &p, "token_scope_refused", None).await;
                     return Err(ApiError::forbidden("token scope does not allow this request"));

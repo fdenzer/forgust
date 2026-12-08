@@ -9431,6 +9431,27 @@
         }
       }
     },
+    "/api/v1/user/tokens/self": {
+      "get": {
+        "tags": [
+          "user"
+        ],
+        "summary": "The personal access token this request is made with: its name, scopes,\nexpiry and last use (GitLab's `personal_access_tokens/self`). Any scope\nmay ask, so a CI script with a `read_repository` token can warn before it\nexpires; a browser session has no token to describe.",
+        "operationId": "token_self",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessToken"
+                }
+              }
+            }
+          },
+          "400": {}
+        }
+      }
+    },
     "/api/v1/user/tokens/{id}": {
       "delete": {
         "tags": [
