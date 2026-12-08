@@ -64,10 +64,6 @@ export const useProviders = () => useQuery({ queryKey: ["providers"], queryFn: (
 /** What a signed-out page needs to know of the instance: whether it still waits for its first administrator, whether it sends email. */
 export const useSetup = () => useQuery({ queryKey: ["setup"], queryFn: () => api.get<S["SetupStatus"]>("/setup") });
 
-/** The server's release, shown at the foot of the signed-out pages. Public, and fixed while the server runs. */
-export const useVersion = () =>
-  useQuery({ queryKey: ["version"], queryFn: () => api.get<{ name: string; version: string }>("/version"), staleTime: Infinity });
-
 export const keys = {
   project: (id: number) => ["project", id] as const,
   pathResolve: (path: string) => ["resolve", path] as const,
