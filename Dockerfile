@@ -29,8 +29,30 @@ COPY crates crates
 COPY bench bench
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo auditable build --release --locked -p forgust-server \
- && cp target/release/forgust /usr/local/bin/forgust
+    <<'SH'
+set -eu
+
+oom_kills() {
+    if [ -r /sys/fs/cgroup/memory.events ]; then
+        awk '$1 == "oom_kill" { count = $2 } END { print count + 0 }' /sys/fs/cgroup/memory.events
+    else
+        echo 0
+    fi
+}
+
+before=$(oom_kills)
+if cargo auditable build --release --locked -p forgust-server; then
+    :
+else
+    status=$?
+    if [ "$(oom_kills)" -le "$before" ]; then
+        exit "$status"
+    fi
+    echo "The build cgroup recorded an OOM kill. Retrying with one Cargo job." >&2
+    cargo auditable build --release --locked -p forgust-server --jobs 1
+fi
+cp target/release/forgust /usr/local/bin/forgust
+SH
 
 FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 # upgrade: security fixes Debian published after the pinned base image was built
