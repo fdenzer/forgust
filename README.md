@@ -214,7 +214,7 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - Storage by kind and by project, quotas per group and project
 - Runners, background jobs, health checks and backups from the UI
 - An instance banner, and a notice to administrators when a new release is out (can
-  be turned off)
+  be turned off); the version hidden from people not signed in unless turned on
 
 ### 🔌 Integrations
 - Import from GitLab, GitHub, Gitea and Forgejo, one project or a whole user or
