@@ -478,6 +478,13 @@ async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool
     let repo_token = tok(json!(["read_repository"])).await;
     let repo = Client::with_token(&srv.base, &repo_token);
     assert_eq!(repo.get("/api/v1/user").await.0, 403, "read_repository alone reads no API");
+    let previous_use: chrono::DateTime<chrono::Utc> = sqlx::query_scalar(
+        "UPDATE personal_access_tokens SET last_used_at = now() - interval '30 days' WHERE token_hash = $1 RETURNING last_used_at",
+    )
+    .bind(forgust_server::crypto::token_hash(&repo_token))
+    .fetch_one(&srv.state.db)
+    .await
+    .unwrap();
     let me = repo.ok_get("/api/v1/user/tokens/self").await;
     assert_eq!(
         (me["name"].as_str(), me["scopes"].clone(), me["revoked"].as_bool()),
@@ -485,6 +492,9 @@ async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool
         "{me}"
     );
     assert!(me.get("token_hash").is_none());
+    assert_eq!(me["last_used_at"], json!(previous_use));
+    let tracked = repo.ok_get("/api/v1/user/tokens/self").await;
+    assert!(serde_json::from_value::<chrono::DateTime<chrono::Utc>>(tracked["last_used_at"].clone()).unwrap() > previous_use);
     let (status, body) = tess.get("/api/v1/user/tokens/self").await;
     assert_eq!(status, 400, "a browser session has no token to describe: {body}");
 

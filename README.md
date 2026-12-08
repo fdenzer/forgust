@@ -124,7 +124,7 @@ Then open **http://localhost:8080**. To run it on a server:
 - Built-in scanners: code, secrets, dependencies, containers, IaC
 - An SBOM for each tag
 - OIDC, passkeys, two-factor authentication and access tokens
-- Personal tokens describe themselves at `/api/v1/user/tokens/self`
+- Personal tokens describe themselves at `/api/v1/user/tokens/self`; the REST API identifies revoked or expired personal tokens
 - Session policy, strict CSP, rate limits
 
 ### 🛠️ Administration
