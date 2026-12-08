@@ -204,7 +204,8 @@ FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
 - An SBOM (CycloneDX and SPDX) of each new tag, attached to its release
 - OIDC sign-in, passkeys, two-factor authentication (an authenticator app or security
   keys, with recovery codes), personal, project and deploy tokens; a personal token
-  describes itself (`/api/v1/user/tokens/self`) and, once revoked or expired, says so
+  describes itself (`/api/v1/user/tokens/self`), and the REST API identifies revoked
+  or expired personal tokens when it refuses them
 - Session policy: an idle timeout and a maximum lifetime; everyone sees where they
   are signed in and signs out a device
 - Strict CSP, an image proxy for Markdown images, rate limits

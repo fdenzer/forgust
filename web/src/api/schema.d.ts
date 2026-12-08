@@ -5474,7 +5474,7 @@ export interface paths {
         };
         /**
          * The personal access token this request is made with: its name, scopes,
-         *     expiry and last use (GitLab's `personal_access_tokens/self`). Any scope
+         *     expiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope
          *     may ask, so a CI script with a `read_repository` token can warn before it
          *     expires; a browser session has no token to describe.
          */
@@ -7394,6 +7394,10 @@ export interface components {
         };
         EnvironmentSummary: components["schemas"]["Environment"] & {
             last_deployment?: components["schemas"]["Deployment"] | null;
+        };
+        ErrorBody: {
+            error: string;
+            message: string;
         };
         EventType: {
             /** @description Area, for grouping in the docs. */
@@ -19261,11 +19265,23 @@ export interface operations {
                     "application/json": components["schemas"]["AccessToken"];
                 };
             };
+            /** @description The request was made without a personal access token */
             400: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Authentication required. A revoked or expired personal access token returns invalid_token. */
+            401: {
+                headers: {
+                    /** @description Bearer challenge for a revoked or expired token */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorBody"];
+                };
             };
         };
     };

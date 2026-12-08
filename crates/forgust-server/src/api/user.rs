@@ -446,25 +446,25 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
 }
 
 /// The personal access token this request is made with: its name, scopes,
-/// expiry and last use (GitLab's `personal_access_tokens/self`). Any scope
+/// expiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope
 /// may ask, so a CI script with a `read_repository` token can warn before it
 /// expires; a browser session has no token to describe.
-#[utoipa::path(get, path = "/api/v1/user/tokens/self", responses((status = 200, body = AccessToken), (status = 400)), tag = "user")]
-pub async fn token_self(
-    State(state): State<AppState>,
-    SignedIn(u, p): SignedIn,
-    headers: axum::http::HeaderMap,
+#[utoipa::path(
+    get, path = "/api/v1/user/tokens/self", tag = "user",
+    responses(
+        (status = 200, body = AccessToken),
+        (status = 400, description = "The request was made without a personal access token"),
+        (status = 401, description = "Authentication required. A revoked or expired personal access token returns invalid_token.",
+            body = crate::error::ErrorBody, headers(("WWW-Authenticate" = String, description = "Bearer challenge for a revoked or expired token")))
+    )
+)]
+pub(crate) async fn token_self(
+    SignedIn(_, _): SignedIn,
+    metadata: Option<axum::Extension<crate::auth::TokenSelf>>,
 ) -> ApiResult<Json<AccessToken>> {
-    let not_a_token = || ApiError::bad("this request is not made with a personal access token");
-    if !matches!(p, crate::auth::Principal::User { scopes: Some(_), .. }) || p.impersonator().is_some() {
-        return Err(not_a_token());
-    }
-    let token = crate::auth::header_token(&headers).filter(|t| t.starts_with(crypto::prefix::PERSONAL)).ok_or_else(not_a_token)?;
-    let t = forgust_db::tokens::pat_by_hash(&state.db, &crypto::token_hash(token)).await?.ok_or_else(not_a_token)?;
-    if t.user_id != u.id {
-        return Err(not_a_token());
-    }
-    Ok(Json(t))
+    let axum::Extension(crate::auth::TokenSelf(token)) =
+        metadata.ok_or_else(|| ApiError::bad("this request is not made with a personal access token"))?;
+    Ok(Json(token))
 }
 
 /// Create a personal access token, shown this once (needs a signed-in browser session of the account and, with email on, a confirmed address); `admin_mode` is for administrators.
