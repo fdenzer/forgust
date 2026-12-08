@@ -5886,7 +5886,7 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             expires_at?: string | null;
-            /** @description In token lists, whether an unexpired OAuth refresh token is associated with this unrevoked token. */
+            /** @description In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token. */
             has_unexpired_refresh_token: boolean;
             /** Format: int64 */
             id: number;

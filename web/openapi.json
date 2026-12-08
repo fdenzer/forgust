@@ -10052,7 +10052,7 @@
           },
           "has_unexpired_refresh_token": {
             "type": "boolean",
-            "description": "In token lists, whether an unexpired OAuth refresh token is associated with this unrevoked token."
+            "description": "In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token."
           },
           "id": {
             "type": "integer",

@@ -265,11 +265,35 @@ async fn oauth_sign_in(pool: sqlx::PgPool) {
     assert_eq!(pat["has_unexpired_refresh_token"], true);
     let remove = format!("/api/v1/user/tokens/{id}/remove");
     assert_eq!(owner.post(&remove, json!({})).await.0, 404);
+    // a used refresh token refreshes nothing: alone, it keeps neither the label nor the token
+    let mark_used = |used: bool| {
+        sqlx::query("UPDATE oauth_refresh_tokens SET used_at = CASE WHEN $2 THEN now() END WHERE access_token_id = $1")
+            .bind(id)
+            .bind(used)
+            .execute(&srv.state.db)
+    };
+    mark_used(true).await.unwrap();
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    assert_eq!(list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["has_unexpired_refresh_token"], false);
+    mark_used(false).await.unwrap();
 
-    // refresh: a new secret for the same token, the old one stops working
+    // refresh: a refresh that fails part way leaves its refresh token unused
     let refresh = |rt: &str| {
         vec![("grant_type", "refresh_token".to_string()), ("refresh_token", rt.to_string()), ("client_id", client_id.to_string())]
     };
+    let set_state = |state: &'static str| {
+        sqlx::query("UPDATE users SET state = $2 WHERE id = (SELECT user_id FROM personal_access_tokens WHERE id = $1)")
+            .bind(id)
+            .bind(state)
+            .execute(&srv.state.db)
+    };
+    set_state("blocked").await.unwrap();
+    assert_eq!(token(refresh(t["refresh_token"].as_str().unwrap())).await.unwrap().status(), 400);
+    set_state("active").await.unwrap();
+    let list = owner.ok_get("/api/v1/user/tokens").await;
+    assert_eq!(list.as_array().unwrap().iter().find(|t| t["id"] == id).unwrap()["has_unexpired_refresh_token"], true);
+
+    // refresh: a new secret for the same token, the old one stops working
     let t2: Value = token(refresh(t["refresh_token"].as_str().unwrap())).await.unwrap().json().await.unwrap();
     let access2 = t2["access_token"].as_str().unwrap();
     assert_eq!(Mcp::new(&srv, Some(access)).raw(json!({ "jsonrpc": "2.0", "id": 1, "method": "ping" })).await.status(), 401);
