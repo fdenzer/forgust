@@ -9689,7 +9689,7 @@
         "tags": [
           "user"
         ],
-        "summary": "Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in\nbrowser session of the account); the audit log keeps its name and prefix. A token that still\nworks is revoked first, so it is 404 here.",
+        "summary": "Delete one of your revoked or expired personal access tokens, archived or not (needs a signed-in\nbrowser session of the account); the audit log keeps its name and prefix. Live tokens and\nexpired tokens with an unexpired OAuth refresh token return 404 until revoked.",
         "operationId": "remove_token",
         "responses": {
           "200": {}
@@ -10224,6 +10224,7 @@
           "user_id",
           "name",
           "scopes",
+          "has_unexpired_refresh_token",
           "revoked",
           "created_at"
         ],
@@ -10254,6 +10255,10 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "has_unexpired_refresh_token": {
+            "type": "boolean",
+            "description": "In token lists, whether an unexpired OAuth refresh token is associated with this unrevoked token."
           },
           "id": {
             "type": "integer",

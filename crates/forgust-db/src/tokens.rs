@@ -17,6 +17,8 @@ pub struct AccessToken {
     pub token_prefix: Option<String>,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// In token lists, whether an unexpired OAuth refresh token is associated with this unrevoked token.
+    pub has_unexpired_refresh_token: bool,
     pub revoked: bool,
     pub revoked_at: Option<DateTime<Utc>>,
     pub last_used_at: Option<DateTime<Utc>>,
@@ -81,6 +83,7 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 token_prefix: r.token_prefix,
                 scopes: r.scopes,
                 expires_at: r.expires_at,
+                has_unexpired_refresh_token: false,
                 revoked: r.revoked,
                 revoked_at: r.revoked_at,
                 last_used_at: r.last_used_at,
@@ -184,13 +187,17 @@ pub struct DeletedPat {
     pub token_prefix: Option<String>,
 }
 
-/// Delete one of a user's tokens that no longer works (revoked or expired,
-/// archived or not). None: no such token, or it still works.
+/// Delete a revoked token, or an expired token without an unexpired OAuth refresh token.
+/// Include used refresh tokens because a concurrent refresh can be rotating the access token.
 pub async fn delete_inactive_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<Option<DeletedPat>> {
     sqlx::query_as!(
         DeletedPat,
-        "DELETE FROM personal_access_tokens
-          WHERE id = $1 AND user_id = $2 AND (revoked OR expires_at <= now())
+        "DELETE FROM personal_access_tokens t
+          WHERE id = $1 AND user_id = $2
+            AND (revoked OR (expires_at <= now() AND NOT EXISTS (
+                SELECT 1 FROM oauth_refresh_tokens r
+                 WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now()
+            )))
          RETURNING id, name, token_prefix",
         id,
         user_id
@@ -203,9 +210,13 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
     sqlx::query_as!(
         AccessToken,
         r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, archived_at,
+                  (NOT revoked AND EXISTS (
+                      SELECT 1 FROM oauth_refresh_tokens r
+                       WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now()
+                  )) AS "has_unexpired_refresh_token!",
                   CASE WHEN archived_at IS NULL
                        THEN least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) END AS archives_at
-             FROM personal_access_tokens
+             FROM personal_access_tokens t
             WHERE user_id = $1 ORDER BY created_at DESC"#,
         user_id,
         REVOKED_ARCHIVE_DAYS,
