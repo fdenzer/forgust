@@ -101,8 +101,8 @@ fn to_pem(certs: &[CertificateDer<'_>]) -> String {
 }
 
 /// A self-signed authority, for tests.
-#[cfg(test)]
-pub(crate) fn test_ca() -> Vec<CertificateDer<'static>> {
+#[doc(hidden)]
+pub fn test_ca() -> Vec<CertificateDer<'static>> {
     parse(
         b"-----BEGIN CERTIFICATE-----\n\
 MIIBizCCATGgAwIBAgIUbJK4hqgtSFpElhjOtgBG88KCa4wwCgYIKoZIzj0EAwIw\n\

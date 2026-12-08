@@ -81,14 +81,12 @@ pub struct OidcIdentity {
     pub groups: Vec<String>,
 }
 
-impl OidcProvider {
-    /// With `allowed_groups` set, only their members come in through this provider.
-    pub fn admits(&self, identity: &OidcIdentity) -> ApiResult<()> {
-        if self.allowed_groups.is_empty() || identity.groups.iter().any(|g| self.allowed_groups.contains(g)) {
-            return Ok(());
-        }
-        Err(ApiError::forbidden(format!("your {} account is not in a group allowed to sign in here", self.display_name)))
+/// With `allowed_groups` set, only their members come in through this provider.
+pub fn admits(provider: &OidcProvider, identity: &OidcIdentity) -> ApiResult<()> {
+    if provider.allowed_groups.is_empty() || identity.groups.iter().any(|g| provider.allowed_groups.contains(g)) {
+        return Ok(());
     }
+    Err(ApiError::forbidden(format!("your {} account is not in a group allowed to sign in here", provider.display_name)))
 }
 
 /// A claim of an ID token whose signature was just verified: the names in it,

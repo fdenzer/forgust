@@ -761,7 +761,8 @@ impl Config {
     /// What an instance others reach should not keep from the defaults: plain
     /// http, and the database password of the examples. Nothing for one on
     /// this machine (`localhost`).
-    pub fn unsafe_defaults(&self) -> Vec<String> {
+    /// `passkeys_ok`: whether `auth::webauthn::build` accepts this configuration.
+    pub fn unsafe_defaults(&self, passkeys_ok: bool) -> Vec<String> {
         if self.is_local() {
             return Vec::new();
         }
@@ -771,7 +772,7 @@ impl Config {
             if !self.secure_cookies() {
                 off.push("cookies are not Secure");
             }
-            if crate::auth::webauthn::build(self).is_err() {
+            if !passkeys_ok {
                 off.push("passkeys are off");
             }
             out.push(format!(
@@ -825,7 +826,7 @@ impl Config {
     /// An instance only this machine reaches: `external_url` on `localhost` or
     /// a loopback address.
     pub fn is_local(&self) -> bool {
-        url::Url::parse(&self.server.external_url).is_ok_and(|u| crate::oauth::is_loopback(&u))
+        url::Url::parse(&self.server.external_url).is_ok_and(|u| is_loopback(&u))
     }
 
     pub fn secure_cookies(&self) -> bool {
@@ -848,6 +849,16 @@ impl Config {
 
     pub fn issue_url(&self, full_path: &str, iid: i64) -> String {
         self.project_page(full_path, &format!("issues/{iid}"))
+    }
+}
+
+/// A `localhost` or loopback-address URL.
+pub fn is_loopback(url: &url::Url) -> bool {
+    match url.host() {
+        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
+        None => false,
     }
 }
 
@@ -877,7 +888,7 @@ mod tests {
             let mut c = Config::default();
             c.server.external_url = url.into();
             c.database.url = db.into();
-            c.unsafe_defaults().len()
+            c.unsafe_defaults(false).len()
         };
         let default_db = "postgres://forgust:forgust@db:5432/forgust";
         let own_db = "postgres://forgust:s3cret@db:5432/forgust";

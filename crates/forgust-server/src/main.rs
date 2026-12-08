@@ -105,7 +105,7 @@ async fn run(command: Command, cfg: Config) -> anyhow::Result<()> {
     match command {
         Command::Serve => {
             let tel = telemetry::init(&cfg.telemetry)?;
-            for w in cfg.unsafe_defaults() {
+            for w in cfg.unsafe_defaults(forgust_server::auth::webauthn::build(&cfg).is_ok()) {
                 tracing::warn!("{w}");
             }
             let pool = app::connect(&cfg).await?;

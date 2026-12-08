@@ -121,14 +121,7 @@ fn redirect_allowed(u: &str) -> bool {
 }
 
 /// A URL on this machine: `localhost` or a loopback address.
-pub(crate) fn is_loopback(url: &url::Url) -> bool {
-    match url.host() {
-        Some(url::Host::Domain(d)) => d.eq_ignore_ascii_case("localhost"),
-        Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-        Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-        None => false,
-    }
-}
+pub(crate) use crate::config::is_loopback;
 
 /// The redirect URI matches one registered: exactly, or a loopback one on
 /// another port (native apps pick a free port each time).

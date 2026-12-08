@@ -807,7 +807,7 @@ async fn link_identity(
     };
     let provider = state.oidc.providers.get(name).ok_or(ApiError::NotFound)?;
     let identity = crate::auth::oidc::finish(state, name, code, pending).await?;
-    provider.admits(&identity)?;
+    crate::auth::oidc::admits(provider, &identity)?;
     use forgust_db::users::Linked;
     match forgust_db::users::link_identity(&state.db, user.id, name, &identity.subject).await? {
         Linked::Done => {}
@@ -878,7 +878,7 @@ async fn finish_sign_in(
     }
     let identity = crate::auth::oidc::finish(&state, &name, &code, pending).await?;
     let provider = state.oidc.providers.get(&name).ok_or(ApiError::NotFound)?;
-    provider.admits(&identity)?;
+    crate::auth::oidc::admits(provider, &identity)?;
     let user = match forgust_db::users::find_identity(&state.db, &name, &identity.subject).await? {
         Some(uid) => forgust_db::users::find(&state.db, uid).await?.ok_or(ApiError::Unauthorized)?,
         None => {
