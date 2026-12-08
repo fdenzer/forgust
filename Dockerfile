@@ -27,6 +27,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY .sqlx .sqlx
 COPY crates crates
 COPY bench bench
+ARG FORGUST_RETRY_BUILD_ON_OOM=0
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     <<'SH'
@@ -40,16 +41,20 @@ oom_kills() {
     fi
 }
 
-before=$(oom_kills)
+before=0
+if [ "$FORGUST_RETRY_BUILD_ON_OOM" = 1 ]; then
+    before=$(oom_kills)
+fi
 if cargo auditable build --release --locked -p forgust-server; then
     :
 else
     status=$?
-    if [ "$(oom_kills)" -le "$before" ]; then
+    if [ "$FORGUST_RETRY_BUILD_ON_OOM" != 1 ] || [ "$(oom_kills)" -le "$before" ]; then
         exit "$status"
     fi
     echo "The build cgroup recorded an OOM kill. Retrying with one Cargo job." >&2
     cargo auditable build --release --locked -p forgust-server --jobs 1
+    echo "Warning: Forgust release build succeeded after an OOM retry with one Cargo job." >&2
 fi
 cp target/release/forgust /usr/local/bin/forgust
 SH
