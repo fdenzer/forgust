@@ -31,7 +31,7 @@ use bollard::query_parameters::{
     StartContainerOptions, UploadToContainerOptions,
 };
 use forgust_runner_protocol::agent::{self, AgentFrame, AgentJob, Decoder, FromAgent, ToAgent};
-use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service};
+use forgust_runner_protocol::job::{HealthCheck, Image, Job, Service, Step, Transfer};
 use forgust_runner_protocol::message::{ExecutorKind, FailureReason, Outcome, Phase};
 use futures::StreamExt;
 use tokio::io::AsyncWriteExt;
@@ -39,6 +39,7 @@ use tracing::{debug, info, warn};
 
 use crate::config::{self, PullPolicy};
 use crate::executor::{Cancel, Executor, JobResult, Log};
+use crate::transfer::{JobRef, Outgoing, Transfers};
 
 const LABEL_RUNNER: &str = "dev.forgust.runner";
 const LABEL_JOB: &str = "dev.forgust.job";
@@ -57,6 +58,7 @@ struct Inner {
     /// The step agent, as the archive copied into each job's container.
     agent_tar: bytes::Bytes,
     nano_cpus: Option<i64>,
+    transfers: Arc<Transfers>,
 }
 
 impl DockerExecutor {
@@ -91,7 +93,8 @@ impl DockerExecutor {
             "Docker executor ready"
         );
         let agent_tar = agent_tar(&agent).context("archiving the step agent")?.into();
-        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus };
+        let transfers = Arc::new(Transfers::new(cfg).context("preparing the cache directory")?);
+        let inner = Inner { docker, cfg: d.clone(), runner_id: cfg.runner_id, agent_tar, nano_cpus, transfers };
         inner.remove_labelled(&format!("{LABEL_RUNNER}={}", cfg.runner_id)).await;
         Ok(Self { inner: Arc::new(inner) })
     }
@@ -100,6 +103,36 @@ impl DockerExecutor {
 /// A job's service's container.
 fn service_container(prefix: &str, s: &Service) -> String {
     format!("{prefix}-svc-{}", sanitize(&s.name))
+}
+
+/// What goes to the step agent's stdin, in order.
+enum ToStdin {
+    Line(ToAgent),
+    /// A piece of a transfer's tar: a `Data` line, then the bytes.
+    Data(bytes::Bytes),
+}
+
+/// Write to the agent's stdin what comes on `rx`, until it closes (which
+/// closes stdin) or the agent is gone.
+async fn stdin_writer(mut input: impl tokio::io::AsyncWrite + Unpin, mut rx: tokio::sync::mpsc::Receiver<ToStdin>) {
+    while let Some(m) = rx.recv().await {
+        let sent = match m {
+            ToStdin::Line(l) => send_line(&mut input, &l).await,
+            ToStdin::Data(b) => match send_line(&mut input, &ToAgent::Data { len: b.len() }).await {
+                Ok(()) => {
+                    async {
+                        input.write_all(&b).await?;
+                        input.flush().await
+                    }
+                    .await
+                }
+                Err(e) => Err(e),
+            },
+        };
+        if sent.is_err() {
+            break;
+        }
+    }
 }
 
 /// One message to the step agent: a JSON line on its stdin.
@@ -145,6 +178,10 @@ impl Executor for DockerExecutor {
     /// network and volume to remove.
     fn stop_grace(&self) -> Duration {
         CANCEL_GRACE + Duration::from_secs(15)
+    }
+
+    fn cache_usage(&self) -> Option<forgust_runner_protocol::message::CacheUsage> {
+        Some(self.inner.transfers.usage())
     }
 
     fn run(&self, job: Job, log: Log, cancel: Cancel) -> Pin<Box<dyn Future<Output = JobResult> + Send>> {
@@ -445,7 +482,7 @@ impl Inner {
             .await
             .map_err(|e| system(format!("copying the step agent into the job's container: {e}")))?;
         let attach = AttachContainerOptions { stream: true, stdin: true, stdout: true, stderr: true, ..Default::default() };
-        let bollard::container::AttachContainerResults { mut output, mut input } = self
+        let bollard::container::AttachContainerResults { mut output, input } = self
             .docker
             .attach_container(&name, Some(attach))
             .await
@@ -462,8 +499,14 @@ impl Inner {
             user: image_user,
             steps: job.steps.clone(),
         });
-        send_line(&mut input, &start).await.map_err(|e| system(format!("sending the job to the step agent: {e}")))?;
+        let (to_agent, stdin_rx) = tokio::sync::mpsc::channel::<ToStdin>(8);
+        let writer = tokio::spawn(stdin_writer(input, stdin_rx));
+        to_agent.send(ToStdin::Line(start)).await.map_err(|_| system("the step agent went away before its job"))?;
 
+        let job_ref = JobRef { id: job.id, project_id: job.project.id, token: job.token.clone() };
+        // an outgoing transfer's tar, as it comes: (step id, where it goes)
+        let mut spool: Option<(String, Outgoing)> = None;
+        let mut transfers: Vec<tokio::task::JoinHandle<()>> = Vec::new();
         let mut decoder = Decoder::default();
         let mut canceled_at: Option<tokio::time::Instant> = None;
         let mut done: Option<FromAgent> = None;
@@ -481,8 +524,40 @@ impl Inner {
                         loop {
                             match decoder.next_frame() {
                                 Ok(Some(AgentFrame::Log(bytes))) => log.write(bytes),
-                                Ok(Some(AgentFrame::Event(FromAgent::StepStarted { id }))) => log.phase(Phase::Step { id }),
-                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => {}
+                                Ok(Some(AgentFrame::Event(FromAgent::StepStarted { id }))) => {
+                                    let step = job.steps.iter().find(|s| s.id == id);
+                                    log.phase(step.map_or(Phase::Step { id: id.clone() }, Phase::of_step));
+                                    match step.and_then(|s| s.kind.transfer().map(|t| (s, t))) {
+                                        Some((step, Transfer::In)) => {
+                                            transfers.push(self.restore(&job_ref, step.clone(), to_agent.clone(), log.clone()));
+                                        }
+                                        Some((step, Transfer::Out)) => match self.transfers.outgoing(step) {
+                                            Ok(out) => spool = Some((id, out)),
+                                            Err(e) => warn!(job = %job.id, error = %e, "no spool for a transfer"),
+                                        },
+                                        None => {}
+                                    }
+                                }
+                                Ok(Some(AgentFrame::Data(bytes))) => {
+                                    // a writer that gave up says why when the tar is whole
+                                    if let Some((_, out)) = &spool {
+                                        out.write(bytes.into()).await;
+                                    }
+                                }
+                                Ok(Some(AgentFrame::Event(FromAgent::Packed { id, files, bytes }))) => {
+                                    let step = job.steps.iter().find(|s| s.id == id).cloned();
+                                    match (spool.take(), step) {
+                                        (Some((sid, f)), Some(step)) if sid == id => {
+                                            transfers.push(self.save(&job_ref, step, f, files, bytes, to_agent.clone(), log.clone()));
+                                        }
+                                        // nothing to keep: the step fails (an artifact) or warns (a cache)
+                                        _ => {
+                                            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok: false })).await;
+                                        }
+                                    }
+                                }
+                                // a transfer the agent couldn't pack: what it sent is dropped
+                                Ok(Some(AgentFrame::Event(FromAgent::StepEnded { .. }))) => spool = None,
                                 Ok(Some(AgentFrame::Event(d @ FromAgent::Done { .. }))) => done = Some(d),
                                 Ok(None) => break,
                                 Err(e) => return Err(system(format!("the step agent sent something unreadable: {e}"))),
@@ -502,8 +577,11 @@ impl Inner {
                 },
                 () = cancel.cancelled(), if canceled_at.is_none() => {
                     canceled_at = Some(tokio::time::Instant::now());
+                    for t in &transfers {
+                        t.abort();
+                    }
                     // the agent may be gone already: the stream's end says so
-                    let _ = send_line(&mut input, &ToAgent::Cancel).await;
+                    let _ = to_agent.send(ToStdin::Line(ToAgent::Cancel)).await;
                 }
                 () = grace_over => {
                     log.line("\x1b[33;1mThe job didn't stop in time after its cancel: killed\x1b[0m");
@@ -515,7 +593,11 @@ impl Inner {
                 break;
             }
         }
-        drop(input);
+        for t in &transfers {
+            t.abort();
+        }
+        drop(to_agent);
+        let _ = tokio::time::timeout(Duration::from_secs(5), writer).await;
         match done {
             Some(FromAgent::Done { outcome: Outcome::Success, .. }) => Ok(JobResult::success()),
             Some(FromAgent::Done { outcome: Outcome::Canceled, .. }) => Ok(JobResult::canceled()),
@@ -539,6 +621,46 @@ impl Inner {
                 )))
             }
         }
+    }
+
+    /// An incoming transfer: its tar to the agent, then the verdict.
+    fn restore(&self, job: &JobRef, step: Step, to_agent: tokio::sync::mpsc::Sender<ToStdin>, log: Log) -> tokio::task::JoinHandle<()> {
+        let (transfers, job) = (self.transfers.clone(), job.clone());
+        tokio::spawn(async move {
+            let (tx, mut chunks) = tokio::sync::mpsc::channel::<bytes::Bytes>(4);
+            let forward = {
+                let to_agent = to_agent.clone();
+                async move {
+                    while let Some(c) = chunks.recv().await {
+                        if to_agent.send(ToStdin::Data(c)).await.is_err() {
+                            break;
+                        }
+                    }
+                }
+            };
+            let (ok, ()) = tokio::join!(transfers.restore(&job, &step, tx, &log), forward);
+            let _ = to_agent.send(ToStdin::Line(ToAgent::DataEnd)).await;
+            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
+        })
+    }
+
+    /// An outgoing transfer's tar, kept or uploaded; then the verdict.
+    #[allow(clippy::too_many_arguments)]
+    fn save(
+        &self,
+        job: &JobRef,
+        step: Step,
+        out: Outgoing,
+        files: u64,
+        bytes: u64,
+        to_agent: tokio::sync::mpsc::Sender<ToStdin>,
+        log: Log,
+    ) -> tokio::task::JoinHandle<()> {
+        let (transfers, job) = (self.transfers.clone(), job.clone());
+        tokio::spawn(async move {
+            let ok = transfers.save(&job, &step, out, files, bytes, &log).await;
+            let _ = to_agent.send(ToStdin::Line(ToAgent::TransferDone { ok })).await;
+        })
     }
 
     /// A tar of `/forgust/agent`, for the job's container.

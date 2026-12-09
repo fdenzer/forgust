@@ -163,6 +163,20 @@ jobs:
     steps:
       - run: echo "as $(id -un) in $HOME" && echo hi > file && stat -c 'file of %U' file
       - run: cat "$CONFIG_FILE" && stat -c 'config %a of %U' "$CONFIG_FILE"
+  produce:
+    image: "{git_image}"
+    checkout: false
+    cache: {{ key: deps, paths: [cache-dir] }}
+    steps:
+      - run: mkdir -p out cache-dir && echo built > out/app && echo cached > cache-dir/data && printf '<testsuite name="s" tests="1"><testcase classname="c" name="t"/></testsuite>' > junit.xml
+    artifacts: {{ paths: [out], reports: {{ junit: junit.xml }} }}
+  consume:
+    needs: [produce]
+    image: "{non_root}"
+    checkout: false
+    cache: {{ key: deps, paths: [cache-dir], policy: pull }}
+    steps:
+      - run: cat out/app cache-dir/data && stat -c 'owned by %U' out/app
 "#
     );
     let work = srv.work_dir("app");
@@ -219,6 +233,67 @@ jobs:
     assert!(log.contains("as valkey in /home/valkey\nfile of valkey\n"), "{log}");
     // a file variable: its content in a file of the steps' user only
     assert!(log.contains("from a file variable\nconfig 600 of valkey\n"), "{log}");
+
+    // produce: a cache saved here and on the server, an archive and a JUnit report kept
+    let produce = eventually("produce to end", Duration::from_secs(120), || async { Some(job("produce").await).filter(ended) }).await;
+    let log = plain_log(&trace(produce.id).await);
+    assert_eq!(produce.status, "success", "{log}");
+    assert!(log.contains("Saved cache deps-") && log.contains("Shared cache deps-"), "{log}");
+    assert!(log.contains("Uploaded artifacts: 1 files") && log.contains("Uploaded the junit report: 1 files"), "{log}");
+    let mut kept: Vec<(String, String)> =
+        sqlx::query_as("SELECT file_type, file_format FROM ci_job_artifacts WHERE build_id = $1 ORDER BY 1")
+            .bind(produce.id)
+            .fetch_all(&srv.state.db)
+            .await
+            .unwrap();
+    kept.retain(|(t, _)| t != "trace");
+    assert_eq!(kept, [("archive".into(), "zip".into()), ("junit".into(), "gzip".into())]);
+    let shared: i64 =
+        sqlx::query_scalar("SELECT size FROM ci_caches WHERE project_id = $1").bind(project).fetch_one(&srv.state.db).await.unwrap();
+    assert!(shared > 0);
+
+    // consume: the artifacts it needs and the cache, as the image's own user
+    let consume = eventually("consume to end", Duration::from_secs(120), || async { Some(job("consume").await).filter(ended) }).await;
+    let log = plain_log(&trace(consume.id).await);
+    assert_eq!(consume.status, "success", "{log}");
+    assert!(log.contains("Restored cache deps-") && log.contains("from this host"), "{log}");
+    assert!(log.contains("Downloaded the artifacts of produce: 1 files"), "{log}");
+    assert!(log.contains("built\ncached\nowned by valkey\n"), "{log}");
+
+    // what the transfers moved, each timed as its own phase, and counted in CI analytics
+    let db = &srv.state.db;
+    let moved = |id: i64| async move {
+        sqlx::query_as::<_, (String, String)>("SELECT kind, outcome FROM ci_build_transfers WHERE build_id = $1 ORDER BY kind")
+            .bind(id)
+            .fetch_all(db)
+            .await
+            .unwrap()
+    };
+    let pair = |k: &str, o: &str| (k.to_string(), o.to_string());
+    assert_eq!(moved(produce.id).await, [pair("artifacts_upload", "done"), pair("cache_restore", "miss"), pair("cache_save", "done")]);
+    assert_eq!(moved(consume.id).await, [pair("artifacts_download", "done"), pair("cache_restore", "hit_host")]);
+    let kinds: Vec<String> =
+        sqlx::query_scalar("SELECT DISTINCT e->>'kind' FROM ci_builds, jsonb_array_elements(phases) e WHERE id = $1 ORDER BY 1")
+            .bind(consume.id)
+            .fetch_all(db)
+            .await
+            .unwrap();
+    assert!(kinds.contains(&"cache_restore".into()) && kinds.contains(&"artifacts_download".into()), "{kinds:?}");
+    let a = owner.ok_get(&format!("/api/v1/projects/{project}/analytics/ci?days=30")).await;
+    let c = &a["caches"];
+    assert_eq!((c["hits_host"].as_i64(), c["misses"].as_i64(), c["shared_keys"].as_i64()), (Some(1), Some(1), Some(1)), "{c}");
+    assert!(c["saved_bytes"].as_i64() > Some(0) && c["restored_bytes"].as_i64() > Some(0), "{c}");
+    // the host's own caches, with its next heartbeat
+    let usage = eventually("the host's cache usage", Duration::from_secs(40), || async {
+        sqlx::query_scalar::<_, Option<serde_json::Value>>("SELECT cache FROM ci_runner_managers WHERE runner_id = $1")
+            .bind(runner_id)
+            .fetch_one(db)
+            .await
+            .unwrap()
+            .filter(|c| c["bytes"].as_i64() > Some(0))
+    })
+    .await;
+    assert_eq!(usage["entries"], 1, "{usage}");
 
     // stopped: a cancel ends its sleep quickly
     let stopped_job = eventually("stopped to start", Duration::from_secs(60), || async {

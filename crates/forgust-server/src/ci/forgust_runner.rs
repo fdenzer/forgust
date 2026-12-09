@@ -48,7 +48,7 @@ pub const SYSTEM_ID: &str = "forgust-runner";
 const MAX_MESSAGE: usize = 16 << 20;
 
 pub fn router() -> Router<AppState> {
-    Router::new().route("/register", post(register)).route("/connect", get(connect))
+    Router::new().route("/register", post(register)).route("/connect", get(connect)).merge(crate::ci::transfers::router())
 }
 
 // ---------------------------------------------------------------- connected runners
@@ -198,6 +198,13 @@ struct Session {
     look: bool,
     /// Look up the jobs of this runner being canceled at the next tick.
     check_cancels: bool,
+    /// The host's caches as last recorded: written again only when they change.
+    cache: Option<forgust_runner_protocol::message::CacheUsage>,
+}
+
+/// A count from the runner, as the database stores it.
+fn db_count(n: u64) -> i64 {
+    i64::try_from(n).unwrap_or(i64::MAX)
 }
 
 async fn session(state: AppState, mut socket: WebSocket, ip: String) {
@@ -234,6 +241,7 @@ async fn session(state: AppState, mut socket: WebSocket, ip: String) {
         cancels: HashSet::new(),
         look: true,
         check_cancels: true,
+        cache: None,
     };
     let mut wake = state.events.subscribe();
     let mut tick = tokio::time::interval(TICK);
@@ -418,13 +426,24 @@ impl Session {
     async fn handle(&mut self, msg: RunnerMsg) -> Vec<ServerMsg> {
         let db = &self.state.db;
         match msg {
-            RunnerMsg::Heartbeat => {
+            RunnerMsg::Heartbeat { cache } => {
                 let info = forgust_db::ci::ManagerInfo::default();
                 if let Err(e) = forgust_db::ci::touch_manager(db, self.runner, SYSTEM_ID, info).await {
                     tracing::warn!(error = %e, runner = self.runner, "recording a heartbeat");
                 }
                 if let Err(e) = forgust_db::ci::touch_runner_builds(db, self.runner).await {
                     tracing::warn!(error = %e, runner = self.runner, "keeping a runner's jobs alive");
+                }
+                if let Some(c) = cache.filter(|c| self.cache != Some(*c)) {
+                    let host = forgust_db::ci::HostCache {
+                        bytes: db_count(c.bytes),
+                        entries: db_count(c.entries),
+                        max_bytes: db_count(c.max_bytes),
+                    };
+                    match forgust_db::ci::manager_cache(db, self.manager_id, &host).await {
+                        Ok(()) => self.cache = Some(c),
+                        Err(e) => tracing::warn!(error = %e, runner = self.runner, "recording a runner's caches"),
+                    }
                 }
                 vec![]
             }
@@ -471,6 +490,22 @@ impl Session {
                     }
                     if let Err(e) = forgust_db::ci::add_build_phase(db, job.0, &v).await {
                         tracing::warn!(job = job.0, "recording a phase: {e}");
+                    }
+                }
+                vec![]
+            }
+            RunnerMsg::Transfer { job, report } => {
+                if self.holds(job).await.is_some() {
+                    let t = forgust_db::ci_caches::NewTransfer {
+                        step: &report.step,
+                        kind: report.kind.as_str(),
+                        cache_key: report.key.as_deref(),
+                        outcome: report.outcome.as_str(),
+                        bytes: db_count(report.bytes),
+                        files: db_count(report.files),
+                    };
+                    if let Err(e) = forgust_db::ci_caches::add_transfer(db, job.0, t).await {
+                        tracing::warn!(job = job.0, "recording a transfer: {e}");
                     }
                 }
                 vec![]
