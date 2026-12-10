@@ -2,5 +2,3 @@
 -- more), shown in its list and audit events so an old token can be told
 -- apart and found by what a script or a log still holds. Unknown for older tokens.
 ALTER TABLE personal_access_tokens ADD COLUMN token_prefix text;
--- When a revoked or expired token moved to the archive of its owner's list.
-ALTER TABLE personal_access_tokens ADD COLUMN archived_at timestamptz;

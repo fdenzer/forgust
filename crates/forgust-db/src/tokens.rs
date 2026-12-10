@@ -162,23 +162,6 @@ pub async fn touch_pat(e: impl PgExecutor<'_>, id: i64) -> Result<()> {
     Ok(())
 }
 
-/// Move a user's revoked and expired tokens whose time is up to the archive
-/// of their list (see [`AccessToken::archives_at`]). Run each time their own
-/// list is asked for.
-pub async fn archive_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
-    Ok(sqlx::query!(
-        "UPDATE personal_access_tokens SET archived_at = now()
-          WHERE user_id = $1 AND archived_at IS NULL
-            AND least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) <= now()",
-        user_id,
-        REVOKED_ARCHIVE_DAYS,
-        EXPIRED_ARCHIVE_DAYS
-    )
-    .execute(e)
-    .await?
-    .rows_affected())
-}
-
 /// A token deleted from its owner's list, for the audit log.
 #[derive(Debug, Clone)]
 pub struct DeletedPat {
@@ -210,14 +193,17 @@ pub async fn delete_inactive_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) 
 pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<AccessToken>> {
     sqlx::query_as!(
         AccessToken,
-        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at, archived_at,
+        r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,
+                  CASE WHEN deadline <= now() THEN deadline END AS archived_at,
                   (NOT revoked AND EXISTS (
                       SELECT 1 FROM oauth_refresh_tokens r
                        WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL
                   )) AS "has_unexpired_refresh_token!",
-                  CASE WHEN archived_at IS NULL
-                       THEN least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) END AS archives_at
+                  CASE WHEN deadline > now() THEN deadline END AS archives_at
              FROM personal_access_tokens t
+             CROSS JOIN LATERAL (
+                 SELECT least(revoked_at + make_interval(days => $2), expires_at + make_interval(days => $3)) AS deadline
+             ) archive
             WHERE user_id = $1 ORDER BY created_at DESC"#,
         user_id,
         REVOKED_ARCHIVE_DAYS,
