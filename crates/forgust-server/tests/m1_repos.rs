@@ -695,6 +695,10 @@ async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
     assert_eq!(archived, ["both", "expired-46d", "revoked-8d"]);
     assert_eq!(list.as_array().unwrap().len(), 6, "archived, not deleted");
     assert!(find(&list, "both")["archives_at"].is_null());
+    let revoked = find(&list, "revoked-8d");
+    let revoked_at = chrono::DateTime::parse_from_rfc3339(revoked["revoked_at"].as_str().unwrap()).unwrap();
+    let archived_at = chrono::DateTime::parse_from_rfc3339(revoked["archived_at"].as_str().unwrap()).unwrap();
+    assert_eq!(archived_at, revoked_at + chrono::Duration::days(7));
 
     // the owner deletes inactive ones, archived or not; a live one is revoked first
     assert_eq!(owner.post(&format!("/api/v1/user/tokens/{}/remove", ids["live"]), json!({})).await.0, 404);

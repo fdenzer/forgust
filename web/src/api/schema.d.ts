@@ -5477,7 +5477,7 @@ export interface paths {
         /**
          * Your personal access tokens, newest first (never the secrets), archived ones included. Revoked
          *     ones move to the archive 7 days after revocation, expired ones 45 days after expiry: each call
-         *     moves those whose time is up (`archived_at`). Nothing is deleted but by its owner.
+         *     reports the archive deadline as `archived_at` once it has passed. Owners can delete inactive tokens.
          */
         get: operations["list_tokens"];
         put?: never;
