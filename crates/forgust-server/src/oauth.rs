@@ -450,8 +450,12 @@ async fn token_grant(state: &AppState, f: &HashMap<String, String>) -> Grant {
                 // used twice: a copy is out there, so nobody keeps this grant
                 forgust_db::oauth::RefreshUse::Reused { user_id, access_token_id } => {
                     if let Some(id) = access_token_id {
-                        forgust_db::tokens::revoke_pat(&mut *tx, user_id, id).await.map_err(server_error)?;
+                        // the family goes before the access token: the refresh racing
+                        // this replay locks its token's row first and then the access
+                        // token's, so both paths take their locks in the same order
+                        // and the replay waits for the refresh instead of deadlocking
                         forgust_db::oauth::delete_family(&mut *tx, id).await.map_err(server_error)?;
+                        forgust_db::tokens::revoke_pat(&mut *tx, user_id, id).await.map_err(server_error)?;
                         tracing::warn!(user_id, token_id = id, "OAuth refresh token used twice: access revoked");
                     }
                     tx.commit().await.map_err(server_error)?;
