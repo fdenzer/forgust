@@ -14,6 +14,9 @@ workflow on your own servers.
 [![Rust 1.100+](https://img.shields.io/badge/rust-1.100%2B-orange.svg)](https://www.rust-lang.org/)
 [![PostgreSQL 17+](https://img.shields.io/badge/postgres-17%2B-336791.svg)](https://www.postgresql.org/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Docs](https://img.shields.io/badge/docs-forgust.dev-blue.svg)](https://forgust.dev/docs)
+
+**Documentation:** [forgust.dev/docs](https://forgust.dev/docs)
 
 ## Screenshots
 <table>
@@ -69,236 +72,98 @@ workflow on your own servers.
 ## Quick start
 
 ```bash
-# Download the compose.yml
 curl -O https://raw.githubusercontent.com/forgust-dev/forgust/main/compose.yml
-
-# Start Forgust and Postgres
-docker compose up -d
-
-# Print the one-time link that creates the first administrator
-docker compose logs forgust | grep setup
+docker compose up -d                       # Forgust and Postgres
+docker compose logs forgust | grep setup   # the one-time link that creates the first administrator
 ```
 
-The app is available at **http://localhost:8080**.
+Then open **http://localhost:8080**. To run it on a server:
 
-### Production
-
-The same `compose.yml` runs the published image (amd64 and arm64). Every setting has
-a default, changed in a `.env` file next to it:
-
-```bash
-FORGUST_URL=https://git.example.com   # what browsers type, behind your https reverse proxy
-FORGUST_SSH=git.example.com:2222      # what git clients type for SSH
-FORGUST_TRUSTED_PROXIES=[172.18.0.1/32]  # the reverse proxy's address, as Forgust sees it (see below)
-FORGUST_METRICS_TOKEN=                # for Prometheus (bearer token); empty, /metrics is off
-POSTGRES_PASSWORD=ChangeMe2Something  # before the first start: letters and digits only
-FORGUST_SMTP_URL=smtps://user:pass@smtp.example.com:465
-FORGUST_EMAIL_FROM="Forgust <git@example.com>"
-FORGUST_HTTP_PORT=8080                # host ports
-FORGUST_SSH_PORT=2222
-FORGUST_HTTP_BIND=127.0.0.1           # plain http only for a proxy on this host
-```
-
-- **Plain http stays local:** the http port is published on `127.0.0.1` only, for a
-  reverse proxy on the same host; set `FORGUST_HTTP_BIND=0.0.0.0` when the proxy is on
-  another machine, and firewall it (Docker's published ports bypass ufw).
-- **Behind a reverse proxy:** Forgust believes `X-Forwarded-For` only from
-  `FORGUST_TRUSTED_PROXIES`. In Docker the proxy never connects from loopback: a proxy
-  on the host comes through the gateway of Forgust's network, one in a container from
-  that container's address (both in `docker network inspect forgust_default`). List that
-  one address, not a whole range: any container in a trusted range can name its own
-  client address. Left out, every visitor shares the proxy's address, and one client's
-  failed sign-ins lock everyone out. The server logs a warning when it sees forwarding
-  headers from a proxy it does not trust.
-- **Verify the image:** releases are signed and carry an SBOM, see
-  [SECURITY.md](SECURITY.md#verifying-a-release).
-- **Configuration:** every key in [`forgust.example.toml`](forgust.example.toml) can
-  be set as `FORGUST_<SECTION>__<KEY>` in the server's `environment:`; OIDC providers
-  go in `[oidc.<name>]`.
-- **CI:** `.gitlab-ci.yml` jobs run on stock GitLab runners, registered with a token from
-  Admin > Runners (`gitlab-runner register --url https://git.example.com --token <token>`);
-  `.forgust/workflows` jobs run on [Forgust runners](crates/forgust-runner/README.md)
-  (see [which runner for which file](crates/forgust-workflows/README.md#which-runner-for-which-file)).
-  Job containers clone from `FORGUST_URL`, so it must not be `localhost`.
-- **Security keys and passkeys** are bound to the host of `server.external_url`, which
-  must be served over https (or be `localhost`); they are off otherwise. On a move to
-  another host they stop working: people sign in with their password and a recovery
-  code (or an administrator resets their two-factor authentication), then add them
-  again. See [SECURITY.md](SECURITY.md#signing-in).
-- **Backups:** `forgust backup --output DIR` and `forgust restore --input DIR` cover
-  the database and the repositories. Also keep `/var/lib/forgust/secret.key`, the
-  SSH host key next to it, and the S3 bucket if you use one.
+- [Quick start](https://forgust.dev/docs/getting-started/quick-start)
+- [First steps](https://forgust.dev/docs/getting-started/first-steps)
+- [Configuration options](https://forgust.dev/docs/configuration/options)
+- [Upgrading](https://forgust.dev/docs/deployment/upgrading)
 
 ## Features
+
 ### 📦 Code
-- Git over HTTP and SSH, Git LFS with file locking
-- SHA-256 repositories, chosen when a project is created (an import keeps its source's
-  format); git can't mirror between SHA-1 and SHA-256, so they mirror only to and from
-  SHA-256 repositories
-- Fast code browsing: tree, blame, history, compare, syntax highlighting
-- File previews: 3D models (STL, OBJ, glTF, GLB) to turn and zoom, CSV and TSV files as tables
-- Smart View: the code as blocks (packages, images, services, database schemas, Helm
-  charts, Kubernetes, Ansible, Terraform and Pulumi, the CI), what each needs and who to ask
-  about it, found from the manifests and the history by [assay](crates/forgust-assay):
-  turned on per project, a job on the instance's runners maps each new commit of the default
-  branch and of open merge requests with the assay image, which maps any repository in CI
-- Code search across projects: exact text or regular expressions, filters by path,
-  file name and language, only in code you can read
-- Go to definition and find references in files and merge request diffs (both sides):
-  exact, with each symbol's documentation, from a SCIP index a CI job uploads
-  (`artifacts:reports:scip`: rust-analyzer, scip-typescript, scip-python, scip-java,
-  scip-go), used for later commits on the files they did not change; otherwise
-  search-based, with tree-sitter, for Rust, TypeScript, JavaScript, Python, Go, Java, C,
-  C++, C#, Ruby and PHP; Ctrl/⌘-click goes straight to a single definition
-- Markdown as GitHub renders it: the HTML a README holds (sanitized), highlighted code, links to its sections, diagrams (Mermaid), math, alerts and emoji shortcodes
-- Edit files, create branches and tags from the browser
-- Protected branches and tags, push rules, signed-commit verification (GPG and SSH)
-- Releases with notes and attached files
-- How to install a public project's packages on its Overview (`cargo install`, `npm install`,
-  `uv add`…), read from its default branch, each command verified once crates.io, npm or
-  PyPI says the package is the project's (the server asks them about public projects' names
-  only; Admin > Settings turns it off). Maintainers see why a command is left out, add a
-  package its README does not name, and show one the registry cannot verify (an instance
-  without the Internet, a registry of its own): marked "not verified"
+- Git over HTTP and SSH, Git LFS with locking
+- SHA-256 repositories
+- Fast browsing: tree, blame, history, compare
+- Code search across projects
+- Go to definition and find references (exact with SCIP, else tree-sitter)
+- Previews of 3D models and CSV files
+- Markdown as GitHub renders it, with Mermaid and math
+- [Smart View](crates/forgust-assay): the code as blocks
+- Protected branches, push rules, signed commits
+- Releases, and install commands for public projects
 
 ### 🔍 Code review
-- Merge requests with threaded line and multi-line comments
-- Suggestions the author applies in one click
-- Approvals, `CODEOWNERS`, and merge checks (pipeline, approvals, threads, security)
-- Stacked merge requests, merge trains, auto-merge when every check passes
-- Keyboard-driven review: `j`/`k` to move, `c` to comment
-- AI review on request, with any OpenAI-compatible endpoint (a local model works):
-  comments from a bot that never approves, each checked against the diff before
-  it is posted, some with a change to apply in one click. The review runs in
-  CI with the [reviewer image](crates/forgust-reviewer), released with Forgust.
-  Off until an administrator sets the endpoint the code is sent to
+- Threaded line comments and one-click suggestions
+- Approvals, `CODEOWNERS` and merge checks
+- Stacked merge requests, merge trains, auto-merge
+- Keyboard-driven review
+- AI review with any OpenAI-compatible endpoint
 
 ### 🗂️ Planning
-- Issues with labels, milestones, due dates, assignees and templates
-- Confidential issues (only Reporters and up, the author and the assignees see them)
-  and internal comments on issues and merge requests (only Reporters and up)
-- Mentions, `#12` and `!45` references, to-dos and a Home page of what is waiting
-  for you
-- Emoji reactions, stars (the projects you star come first in the project switcher and on
-  your Projects page), watching projects, per-project notification levels
-- A live notification inbox in the app, with a switch per kind of notification for
-  the app and for email
-- Analytics per project and per group: time to first response and to first review, time to merge,
-  open issues and merge requests by age, activity per week, release cadence, time from
-  merge to release; contributors (new and returning, how many wrote half the commits; one
-  person per account or name, the repository's `.mailmap` applied, bots apart) and reviewers;
-  per project, opt-in, the same numbers in the Prometheus metrics
-- A built-in bot for commands in comments, written as GitLab's quick actions:
-  `/label ~bug`, `/assign @alice`, `/milestone`, `/cc`, `/hold`, `/retest`,
-  `/rebase`, `/merge`. A `.forgust/bot.toml` in the repository says who else may
-  run each one (the author, code owners, a role)
-- The bot labels merge requests by the same file's rules: the paths they
-  change, their size (`size/XS` … `size/XL`) and the type of their title
-  (`fix: …`)
-- And it asks for reviews: the code owners of the changed files first, then
-  people or groups in turn (or whoever has the fewest reviews open), skipping
-  those listed as away
+- Issues with labels, milestones and templates
+- Confidential issues and internal comments
+- Mentions, to-dos and a live inbox
+- Analytics per project and group
+- A bot for `/label`, `/assign`, `/merge`…
 
 ### ⚙️ CI/CD
-- Pipelines with stages and `needs` graphs, live logs, artifacts, JUnit test reports,
-  line coverage (Cobertura, JaCoCo) on merge request diffs, coverage badges
-- CI analytics per project and per group: pipeline durations and success rates, failing and slow
-  jobs, runner wait by tags, the critical path of a pipeline, coverage history, cache hits
-- Runs on GitLab Runner (any executor; Docker is tested): `.gitlab-ci.yml` files work
-  unchanged within a documented subset, and anything outside it fails with a clear
-  error
-- Or on Forgust's own runner, with [`.forgust/workflows`](crates/forgust-workflows/README.md):
-  jobs without stages, matrices, service health checks, timestamped logs, artifacts
-  and caches kept on each runner host and shared through the server (straight to S3),
-  step outputs and `${{ steps.… }}` / `${{ secrets.… }}` evaluated inside the job, and
-  GitHub's step files and workflow commands (`GITHUB_OUTPUT`, `::add-mask::`, `::group::`)
-- Schedules, manual and delayed jobs, child pipelines, `resource_group`, `id_tokens`
-- Environments and deployments, Pages, a built-in container registry
-- Built-in dependency updates (Renovate), no bot account or token to set up
+- `.gitlab-ci.yml` on stock GitLab runners
+- [`.forgust/workflows`](crates/forgust-workflows/README.md) on [Forgust's runner](crates/forgust-runner/README.md)
+- Live logs, artifacts, caches, test and coverage reports
+- Schedules, environments and deployments
+- Pages and a container registry
+- Built-in dependency updates (Renovate)
 
 ### 🔐 Security
-- Built-in scanners (code, secrets, dependencies, containers, infrastructure as code)
-  with a Security tab, merge request checks and alerts; their vulnerability databases
-  can live on the server, for installs without internet access
-- An SBOM (CycloneDX and SPDX) of each new tag, attached to its release
-- OIDC sign-in, passkeys, two-factor authentication (an authenticator app or security
-  keys, with recovery codes), personal, project and deploy tokens
-- Session policy: an idle timeout and a maximum lifetime; everyone sees where they
-  are signed in and signs out a device
-- Strict CSP, an image proxy for Markdown images, rate limits
+- Built-in scanners: code, secrets, dependencies, containers, IaC
+- An SBOM for each tag
+- OIDC, passkeys and two-factor authentication
+- Session policy, strict CSP, rate limits
 
 ### 🛠️ Administration
-- Overview with activity and CI statistics
-- Users: block, reset two-factor, sign out a session or every one, impersonate (audited)
-- Storage by kind and by project, quotas per group and project
-- Runners, background jobs, health checks and backups from the UI
-- An instance banner, and a notice to administrators when a new release is out (can
-  be turned off); the version hidden from people not signed in unless turned on
+- Users, storage and quotas
+- Runners, background jobs and health checks
+- Backups from the UI
 
 ### 🔌 Integrations
-- Import from GitLab, GitHub, Gitea and Forgejo, one project or a whole user or
-  organization: repositories, merge requests, issues (confidential ones stay
-  confidential, internal notes internal), labels, CI/CD variables, members; a dry run
-  first, resumable; optionally kept in sync afterwards
-- Repository mirrors, to or from any forge over http(s): pulled on a schedule (the
-  repository is then read-only here), or pushed after every change
-- Webhooks, also formatted for Slack, Discord, Matrix, Mattermost and Teams;
-  confidential issues and internal comments only go to hooks that ask for their own
-  events
-- A GitLab-compatible `/api/v4` subset, so Renovate and `glab` work
-- An MCP server for AI assistants, with OAuth sign-in and typed answers; its optional
-  code mode (`search_api`, `execute_api`) gives assistants the whole `/api/v1` through
-  scripts that run in a sandbox on the server
-
-### Importing projects
-
-| From | Self-hosted, oldest version | Access token |
-| --- | --- | --- |
-| GitLab (gitlab.com or self-managed) | 12.10 | `read_api`, `read_repository` |
-| GitHub (github.com or Enterprise Server) | Enterprise Server 3.9 | classic `repo`, or fine-grained read access to contents, issues, pull requests and metadata |
-| Gitea (gitea.com or self-hosted) | 1.22 | `read:repository`, `read:issue`, `read:user`, `read:organization` |
-| Forgejo (Codeberg or self-hosted) | 8.0 | the same as Gitea |
-
-A server that says an older version is refused before anything is read. These are the
-oldest versions with every API the importer uses; run a version the forge still
-maintains. Public projects import without a token. What each source cannot hand over
-(Actions secrets, GitHub's resolved threads, wikis, releases, packages) is listed by
-the dry run.
-
-A project's repository can also be mirrored (Settings > Repository > Mirroring):
-pulled from another repository every 15 minutes to once a day, its branches and tags
-replacing the project's (nobody can push, commit or merge there while it is a mirror),
-or pushed to up to ten others after every change, forced, with branches deleted here
-deleted there unless only protected branches are pushed. Issues, merge requests and
-LFS objects are not mirrored. Addresses on a private network are refused unless
-`features.imports_allow_local` is on.
+- Import from GitLab, GitHub, Gitea and Forgejo
+- Repository mirrors, pulled or pushed
+- Webhooks for Slack, Discord, Matrix, Mattermost and Teams
+- A GitLab-compatible `/api/v4` for Renovate and `glab`
+- An MCP server for AI assistants
 
 ## Performance
 
-Measured on a 12-vCPU development machine, p95 with one client, release build:
+The same pages in four forges, on one machine with a repository of 2,000 files, a merge
+request of 1,000 files and 2,000 issues: the time from a click until a real browser,
+signed in, shows the page.
 
-| | |
-| --- | --- |
-| Repository tree, highlighted 2,000-line file, commit diff, blame | 1–4 ms |
-| Merge request page and first diff page of a 1,000-file merge request | 1–5 ms |
-| Issue list and issue page in a project with 2,000 issues | 3–8 ms |
-| Search of projects, issues and merge requests by title, 2,000 issues | 12–24 ms |
-| `ls-refs` with a prefix on a repository with 1M refs | 3 ms |
-| Code search in a 2,000-file repository (text one file has, text every file has) | 9–20 ms |
-| Code search in the Linux kernel, 97,000 files (plain text, a regular expression) | 30–150 ms |
-| Pipeline created → job picked up by a runner | 24–40 ms |
+| | Forgust | Gitea | Forgejo | GitLab CE |
+| --- | --- | --- | --- | --- |
+| Repository home, with its README | **43 ms** | 84 ms | 94 ms | 399 ms |
+| A 2,000-line file, highlighted | **67 ms** | 585 ms | 578 ms | 409 ms |
+| Blame of that file | **74 ms** | 638 ms | 710 ms | 397 ms |
+| Commit history | **48 ms** | 109 ms | 135 ms | 442 ms |
+| A commit and its diff | **44 ms** | 126 ms | 122 ms | 326 ms |
+| Diff of a 1,000-file merge request | **120 ms** | 310 ms | 250 ms | 376 ms |
+| Issue list of 2,000 issues | **44 ms** | 94 ms | 90 ms | 522 ms |
+| An issue | **42 ms** | 123 ms | 126 ms | 445 ms |
+| Code search in the project | **37 ms** | 130 ms | 135 ms | 182 ms |
+| Memory held after the run | **257 MB** | 331 MB | 339 MB | 10.4 GB |
 
-Pushing one branch to a 1M-ref repository is the one speed target still missed (3.1 s
-against 300 ms).
+Forgust 0.8.0, Gitea 28.4.0, Forgejo 17.0.2, GitLab CE 19.6.2.
 
 ## Status
 
-Forgust is young (0.11) and built for private teams first. Not there yet: forks and
+Forgust is young (0.12) and built for private teams first. Not there yet: forks and
 merge requests from forks, wikis, snippets, package registries, issue boards, system
-hooks, and SAML or LDAP sign-in.
-Code search covers each project's default branch, not other branches or tags; search-based go
-to definition finds the files to look in by that branch's index, and reads them at the commit
-shown. Exact navigation needs a CI job that uploads a SCIP index; a project keeps its 20 newest.
+hooks, and SAML or LDAP sign-in. Code search covers each project's default branch only.
 
 ## Tech stack
 | Layer | Technology |
