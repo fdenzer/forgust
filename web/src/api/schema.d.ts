@@ -10730,6 +10730,27 @@ export interface components {
             /** @default ghcr.io/aquasecurity/trivy-java-db:1 */
             trivy_java_db_source: string;
         };
+        /**
+         * @description A personal access token describing itself: what its holder may want to
+         *     check (the owner's list says more: archive dates, OAuth refresh).
+         */
+        SelfToken: {
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at?: string | null;
+            /** Format: int64 */
+            id: number;
+            /**
+             * Format: date-time
+             * @description The last use before this request.
+             */
+            last_used_at?: string | null;
+            name: string;
+            scopes: string[];
+            /** @description The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept. */
+            token_prefix?: string | null;
+        };
         ServerVersion: {
             name: string;
             version: string;
@@ -19972,7 +19993,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["AccessToken"];
+                    "application/json": components["schemas"]["SelfToken"];
                 };
             };
             /** @description The request was made without a personal access token */

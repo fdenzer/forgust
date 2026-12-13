@@ -487,8 +487,8 @@ async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool
     .unwrap();
     let me = repo.ok_get("/api/v1/user/tokens/self").await;
     assert_eq!(
-        (me["name"].as_str(), me["scopes"].clone(), me["revoked"].as_bool()),
-        (Some("ci"), json!(["read_repository"]), Some(false)),
+        (me["name"].as_str(), me["scopes"].clone(), me["token_prefix"].as_str()),
+        (Some("ci"), json!(["read_repository"]), Some(forgust_server::crypto::token_prefix(&repo_token).as_str())),
         "{me}"
     );
     assert!(me.get("token_hash").is_none());

@@ -447,6 +447,21 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
     Ok(Json(forgust_db::tokens::list_pats(&state.db, u.id).await?))
 }
 
+/// A personal access token describing itself: what its holder may want to
+/// check (the owner's list says more: archive dates, OAuth refresh).
+#[derive(Serialize, utoipa::ToSchema)]
+pub struct SelfToken {
+    pub id: i64,
+    pub name: String,
+    /// The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept.
+    pub token_prefix: Option<String>,
+    pub scopes: Vec<String>,
+    pub expires_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// The last use before this request.
+    pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
+    pub created_at: chrono::DateTime<chrono::Utc>,
+}
+
 /// The personal access token this request is made with: its name, scopes,
 /// expiry and last use before this request (GitLab's `personal_access_tokens/self`). Any scope
 /// may ask, so a CI script with a `read_repository` token can warn before it
@@ -454,7 +469,7 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
 #[utoipa::path(
     get, path = "/api/v1/user/tokens/self", tag = "user",
     responses(
-        (status = 200, body = AccessToken),
+        (status = 200, body = SelfToken),
         (status = 400, description = "The request was made without a personal access token"),
         (status = 401, description = "Authentication required. A revoked or expired personal access token returns invalid_token.",
             body = crate::error::ErrorBody, headers(("WWW-Authenticate" = String, description = "Bearer challenge for a revoked or expired token")))
@@ -463,10 +478,18 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
 pub(crate) async fn token_self(
     SignedIn(_, _): SignedIn,
     metadata: Option<axum::Extension<crate::auth::TokenSelf>>,
-) -> ApiResult<Json<AccessToken>> {
-    let axum::Extension(crate::auth::TokenSelf(token)) =
+) -> ApiResult<Json<SelfToken>> {
+    let axum::Extension(crate::auth::TokenSelf(t)) =
         metadata.ok_or_else(|| ApiError::bad("this request is not made with a personal access token"))?;
-    Ok(Json(token))
+    Ok(Json(SelfToken {
+        id: t.id,
+        name: t.name,
+        token_prefix: t.token_prefix,
+        scopes: t.scopes,
+        expires_at: t.expires_at,
+        last_used_at: t.last_used_at,
+        created_at: t.created_at,
+    }))
 }
 
 /// Create a personal access token, shown this once (needs a signed-in browser session of the account and, with email on, a confirmed address); `admin_mode` is for administrators.
