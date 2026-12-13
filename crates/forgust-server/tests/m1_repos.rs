@@ -662,7 +662,7 @@ async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
     for name in ["live", "revoked-6d", "revoked-8d", "expired-44d", "expired-46d", "both"] {
         let t = owner.ok_post("/api/v1/user/tokens", json!({ "name": name, "scopes": ["read_api"] })).await;
         ids.insert(name, t["id"].as_i64().unwrap());
-        prefixes.insert(name, t["token"].as_str().unwrap()[..14].to_string());
+        prefixes.insert(name, forgust_server::crypto::token_prefix(t["token"].as_str().unwrap()));
     }
     for name in ["revoked-6d", "revoked-8d", "both"] {
         owner.delete(&format!("/api/v1/user/tokens/{}", ids[name])).await;

@@ -354,14 +354,9 @@ function Tokens() {
   const [adding, setAdding] = useState(false);
   const fresh = useJustAdded();
   // the new token is shown once: in the window, in place of its form, until Done
-  const { list, add: create, remove: revoke, error, setError } = useCrudList<S["AccessToken"], S["NewToken"]>(["pats"], "/user/tokens", setCreated);
-  const qc = useQueryClient();
+  const { list, add: create, remove: revoke, refresh, error, setError } = useCrudList<S["AccessToken"], S["NewToken"]>(["pats"], "/user/tokens", setCreated);
   // revoked or expired: deleted by its owner only (the audit log keeps its name and prefix)
-  const del = useMutation({
-    mutationFn: (id: number) => api.post(`/user/tokens/${id}/remove`, {}),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["pats"] }),
-    onError: setError,
-  });
+  const del = useMutation({ mutationFn: (id: number) => api.post(`/user/tokens/${id}/remove`, {}), onSuccess: refresh, onError: setError });
   const close = () => {
     // the row came in behind the window: highlighted once it is in view
     if (created) fresh.mark(created.id);
@@ -375,12 +370,7 @@ function Tokens() {
     <div className="settings-page">
       <ListSection
         title="Personal access tokens"
-        description={
-          <>
-            Tokens for scripts, the API and Git over HTTPS, acting as you within their scopes. Revoked tokens move to the archive below 7 days after
-            revocation, expired ones 45 days after expiry, checked each time this page loads. Only you delete them.
-          </>
-        }
+        description="Tokens for scripts, the API and Git over HTTPS, acting as you within their scopes. Revoked tokens move to the archive below 7 days after revocation, expired ones 45 days after expiry, checked each time this page loads. Only you delete them."
         add="Create a token"
         adding={adding}
         onAdd={() => setAdding(true)}
@@ -421,9 +411,8 @@ function Tokens() {
           {!adding && <ErrorBox error={error} />}
           <Q q={list}>
             {(tokens) => {
-              // the server's clock decides, as it does for deleting: the browser's may run ahead
-              const expired = (t: S["AccessToken"]) => t.expired;
-              const isActive = (t: S["AccessToken"]) => !t.revoked && (!expired(t) || t.has_unexpired_refresh_token);
+              // by the server's clock, as deleting is: the browser's may run ahead
+              const isActive = (t: S["AccessToken"]) => !t.revoked && (!t.expired || t.has_unexpired_refresh_token);
               const active = tokens.filter((t) => !t.archived_at && isActive(t));
               const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));
               const archived = tokens.filter((t) => t.archived_at);
@@ -443,9 +432,9 @@ function Tokens() {
                   ) : (
                     t.expires_at && (
                       <span className="small faint">
-                        {expired(t) && t.has_unexpired_refresh_token
+                        {t.expired && t.has_unexpired_refresh_token
                           ? "Access token expired · client can refresh"
-                          : `${expired(t) ? "expired" : "expires"} ${new Date(t.expires_at).toLocaleDateString()}`}
+                          : `${t.expired ? "expired" : "expires"} ${new Date(t.expires_at).toLocaleDateString()}`}
                       </span>
                     )
                   )}
@@ -480,8 +469,8 @@ function Tokens() {
                     </div>
                   )}
                   {inactive.length > 0 && (
-                    <section className="token-group">
-                      <h3 className="token-group-head">Inactive</h3>
+                    <section>
+                      <h3 className="small">Inactive</h3>
                       <div className="list">
                         {inactive.map((t) =>
                           row(
@@ -498,8 +487,10 @@ function Tokens() {
                     </section>
                   )}
                   {archived.length > 0 && (
-                    <details className="more-rules token-group">
-                      <summary>Archive ({archived.length})</summary>
+                    <details className="more-rules">
+                      <summary>
+                        Archive<span className="section-count"> {archived.length}</span>
+                      </summary>
                       <div className="list">
                         {archived.map((t) =>
                           row(

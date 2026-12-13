@@ -217,6 +217,14 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
     .await
 }
 
+/// Revoke every live personal access token of a user; how many were live.
+pub async fn revoke_all_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
+    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked", user_id)
+        .execute(e)
+        .await?
+        .rows_affected())
+}
+
 /// Revoke a user's token; its name and prefix, None: no such token.
 pub async fn revoke_pat(e: impl PgExecutor<'_>, user_id: i64, id: i64) -> Result<Option<(String, Option<String>)>> {
     Ok(sqlx::query!(

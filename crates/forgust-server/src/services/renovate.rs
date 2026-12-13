@@ -196,7 +196,7 @@ pub async fn configure(state: &AppState, principal: &Principal, project: &Projec
             let mut tx = state.db.begin().await?;
             forgust_db::members::remove(&mut *tx, "project", project.id, id).await?;
             forgust_db::members::refresh_authorizations(&mut tx, &[id]).await?;
-            forgust_db::renovate::revoke_tokens(&mut *tx, id).await?;
+            forgust_db::tokens::revoke_all_pats(&mut *tx, id).await?;
             tx.commit().await?;
         }
         None
@@ -353,7 +353,7 @@ pub async fn on_pipeline_finished(state: &AppState, pipeline: &forgust_db::ci::P
         return;
     }
     if let Some(bot) = pipeline.user_id
-        && let Err(e) = forgust_db::renovate::revoke_tokens(&state.db, bot).await
+        && let Err(e) = forgust_db::tokens::revoke_all_pats(&state.db, bot).await
     {
         tracing::warn!(pipeline = pipeline.id, error = %e, "renovate run tokens not revoked");
     }

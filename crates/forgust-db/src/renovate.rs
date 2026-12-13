@@ -113,14 +113,6 @@ pub async fn active_runs(e: impl PgExecutor<'_>, project_id: Option<i64>) -> Res
     .await
 }
 
-/// Revoke every live token of a user (a Renovate bot's run tokens).
-pub async fn revoke_tokens(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
-    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked", user_id)
-        .execute(e)
-        .await?
-        .rows_affected())
-}
-
 /// Renovate pipelines still unfinished after `secs` (no runner took them):
 /// they would hold the project's and the instance's run slots for good.
 pub async fn stale_runs(e: impl PgExecutor<'_>, secs: f64) -> Result<Vec<i64>> {

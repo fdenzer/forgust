@@ -650,14 +650,6 @@ pub async fn set_external(e: impl PgExecutor<'_>, user_id: i64, external: bool) 
     Ok(())
 }
 
-/// Revoke every personal access token of a user; how many were live.
-pub async fn revoke_personal_tokens(e: impl PgExecutor<'_>, user_id: i64) -> Result<u64> {
-    Ok(sqlx::query!("UPDATE personal_access_tokens SET revoked = true, revoked_at = now() WHERE user_id = $1 AND NOT revoked", user_id)
-        .execute(e)
-        .await?
-        .rows_affected())
-}
-
 // ------------------------------------------------------------ banner
 
 #[derive(Debug, Clone, Serialize, serde::Deserialize, utoipa::ToSchema)]
