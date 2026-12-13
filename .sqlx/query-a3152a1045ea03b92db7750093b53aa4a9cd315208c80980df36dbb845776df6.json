@@ -128,12 +128,7 @@
         "ordinal": 11,
         "name": "archived_at",
         "type_info": "Timestamptz",
-        "origin": {
-          "Table": {
-            "table": "personal_access_tokens",
-            "name": "archived_at"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 12,
@@ -167,7 +162,7 @@
       true,
       false,
       true,
-      true,
+      null,
       null,
       null
     ]
