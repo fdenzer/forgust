@@ -158,9 +158,10 @@ pub async fn audit_push_refused(state: &AppState, principal: &Principal, project
 
 /// An event that can come in floods (a refusal a client retries in a loop, a
 /// fetch made of several requests): at most one row a minute per principal,
-/// action, target, `details` (route, method, transport...) and address, the count of
-/// those held back (`repeated`) written with the next row or when the minute
-/// ends ([`flush_held_audit`]).
+/// action, target and `details` (route, method, transport...), the count of
+/// those held back (`repeated`) and the other addresses they came from
+/// (`also_from`, a few) written with the next row or when the minute ends
+/// ([`flush_held_audit`]).
 pub async fn audit_throttled(
     state: &AppState,
     principal: &Principal,
@@ -171,14 +172,8 @@ pub async fn audit_throttled(
 ) {
     let details = with_field(details, "impersonated_by", principal.impersonator());
     let (kind, id) = (principal.kind(), principal.id());
-    // the address too: a burst from a second source (a leaked token tried
-    // elsewhere) gets its own row rather than the first source's count
-    let key = format!(
-        "{kind}:{}|{action}|{}|{details}|{}",
-        id.unwrap_or_default(),
-        target.map(|(t, id)| format!("{t}:{id}")).unwrap_or_default(),
-        ip.unwrap_or_default()
-    );
+    let key =
+        format!("{kind}:{}|{action}|{}|{details}", id.unwrap_or_default(), target.map(|(t, id)| format!("{t}:{id}")).unwrap_or_default());
     let held = || crate::state::HeldEvent {
         principal_kind: kind,
         principal_id: id,
@@ -187,17 +182,23 @@ pub async fn audit_throttled(
         details: details.clone(),
         ip: ip.map(str::to_string),
     };
-    let Some(repeated) = state.audit_throttle.admit(key, held) else { return };
-    write_audit(state, kind, id, action, target, with_field(details, "repeated", (repeated > 0).then_some(repeated)), ip).await;
+    let Some(held_back) = state.audit_throttle.admit(key, ip, held) else { return };
+    write_audit(state, kind, id, action, target, with_held_back(details, held_back), ip).await;
+}
+
+/// A throttled row's details with what its window held back, when anything was.
+fn with_held_back(details: Value, h: crate::state::HeldBack) -> Value {
+    let details = with_field(details, "repeated", (h.repeated > 0).then_some(h.repeated));
+    with_field(details, "also_from", (!h.also_from.is_empty()).then_some(h.also_from))
 }
 
 /// Write what throttled bursts held back once their minute is over: a copy
 /// of each burst's first row with `repeated`, so a burst that stops is
 /// counted too. Runs every 30 seconds in every server process.
 pub async fn flush_held_audit(state: &AppState) {
-    for (e, repeated) in state.audit_throttle.overdue() {
+    for (e, held_back) in state.audit_throttle.overdue() {
         let target = e.target.as_ref().map(|(t, id)| (t.as_str(), *id));
-        let details = with_field(e.details, "repeated", Some(repeated));
+        let details = with_held_back(e.details, held_back);
         write_audit(state, e.principal_kind, e.principal_id, &e.action, target, details, e.ip.as_deref()).await;
     }
 }
