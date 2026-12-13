@@ -158,7 +158,7 @@ pub async fn audit_push_refused(state: &AppState, principal: &Principal, project
 
 /// An event that can come in floods (a refusal a client retries in a loop, a
 /// fetch made of several requests): at most one row a minute per principal,
-/// action, target and `details` (route, method, transport...), the count of
+/// action, target, `details` (route, method, transport...) and address, the count of
 /// those held back (`repeated`) written with the next row or when the minute
 /// ends ([`flush_held_audit`]).
 pub async fn audit_throttled(
@@ -171,8 +171,14 @@ pub async fn audit_throttled(
 ) {
     let details = with_field(details, "impersonated_by", principal.impersonator());
     let (kind, id) = (principal.kind(), principal.id());
-    let key =
-        format!("{kind}:{}|{action}|{}|{details}", id.unwrap_or_default(), target.map(|(t, id)| format!("{t}:{id}")).unwrap_or_default());
+    // the address too: a burst from a second source (a leaked token tried
+    // elsewhere) gets its own row rather than the first source's count
+    let key = format!(
+        "{kind}:{}|{action}|{}|{details}|{}",
+        id.unwrap_or_default(),
+        target.map(|(t, id)| format!("{t}:{id}")).unwrap_or_default(),
+        ip.unwrap_or_default()
+    );
     let held = || crate::state::HeldEvent {
         principal_kind: kind,
         principal_id: id,
