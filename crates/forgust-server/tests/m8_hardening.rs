@@ -492,6 +492,7 @@ async fn a_token_describes_itself_and_says_why_it_was_refused(pool: sqlx::PgPool
         "{me}"
     );
     assert!(me.get("token_hash").is_none());
+    assert_eq!((me["revoked"].as_bool(), me["user_id"].is_i64()), (Some(false), true), "{me}");
     assert_eq!(me["last_used_at"], json!(previous_use));
     let tracked = repo.ok_get("/api/v1/user/tokens/self").await;
     assert!(serde_json::from_value::<chrono::DateTime<chrono::Utc>>(tracked["last_used_at"].clone()).unwrap() > previous_use);

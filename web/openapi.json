@@ -24098,9 +24098,11 @@
         "description": "A personal access token describing itself: what its holder may want to\ncheck (the owner's list says more: archive dates, OAuth refresh).",
         "required": [
           "id",
+          "user_id",
           "name",
           "scopes",
-          "created_at"
+          "created_at",
+          "revoked"
         ],
         "properties": {
           "created_at": {
@@ -24129,6 +24131,10 @@
           "name": {
             "type": "string"
           },
+          "revoked": {
+            "type": "boolean",
+            "description": "Always false: a revoked token gets a 401 here (kept for GitLab's shape)."
+          },
           "scopes": {
             "type": "array",
             "items": {
@@ -24141,6 +24147,10 @@
               "null"
             ],
             "description": "The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept."
+          },
+          "user_id": {
+            "type": "integer",
+            "format": "int64"
           }
         }
       },

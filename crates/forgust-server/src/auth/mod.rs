@@ -173,77 +173,83 @@ impl Principal {
 
 /// Resolve a token presented as a password or bearer token.
 pub async fn principal_from_token(state: &AppState, token: &str) -> Result<Option<Principal>, ApiError> {
-    Ok(resolve_token(state, token, false).await?.map(|(principal, _)| principal))
+    Ok(match resolve_token(state, token).await? {
+        Resolved::Live(p, _) => Some(p),
+        Resolved::Refused(_) | Resolved::Unknown => None,
+    })
 }
 
-/// For a personal access token, also return its metadata from before recording this request.
-async fn resolve_token(
-    state: &AppState,
-    token: &str,
-    include_metadata: bool,
-) -> Result<Option<(Principal, Option<forgust_db::tokens::AccessToken>)>, ApiError> {
+/// What a presented token turned out to be.
+#[allow(clippy::large_enum_variant)] // one per request, matched at once
+pub(crate) enum Resolved {
+    /// It works; a personal access token comes with its row, as it was before
+    /// this use was recorded.
+    Live(Principal, Option<forgust_db::tokens::AccessToken>),
+    /// A personal access token of an active account, revoked or expired: its
+    /// holder knows it was real, so the 401 may say why ([`Refusal::reason`]).
+    Refused(Refusal),
+    /// Never issued, deleted, of a blocked account: nothing to say.
+    Unknown,
+}
+
+pub(crate) struct Refusal {
+    token_id: i64,
+    user_id: i64,
+    revoked: bool,
+}
+
+impl Refusal {
+    /// Why, for the 401 (`token revoked`, `token expired`), recorded against the
+    /// token's owner (throttled): a revoked token still in use may have leaked.
+    pub(crate) async fn reason(&self, state: &AppState, ip: Option<&str>) -> &'static str {
+        let (reason, message) = if self.revoked { ("revoked", "token revoked") } else { ("expired", "token expired") };
+        let details = serde_json::json!({ "reason": reason, "token_id": self.token_id });
+        crate::services::audit_throttled(state, &Principal::Anonymous, "token_refused", Some(("user", self.user_id)), details, ip).await;
+        message
+    }
+}
+
+pub(crate) async fn resolve_token(state: &AppState, token: &str) -> Result<Resolved, ApiError> {
     let hash = crypto::token_hash(token);
     if token.starts_with(crypto::prefix::PERSONAL) {
         if let Some((t, user)) = forgust_db::tokens::find_pat_with_user(&state.db, &hash).await? {
             if !user.is_active() {
-                return Ok(None);
+                return Ok(Resolved::Unknown);
+            }
+            if t.revoked || t.expired {
+                return Ok(Resolved::Refused(Refusal { token_id: t.id, user_id: t.user_id, revoked: t.revoked }));
             }
             // a write only when the last use is a minute old (as the query checks too)
             if t.last_used_at.is_none_or(|at| chrono::Utc::now() - at > chrono::Duration::minutes(1)) {
                 forgust_db::tokens::touch_pat(&state.db, t.id).await?;
             }
-            let metadata = include_metadata.then(|| t.clone());
-            return Ok(Some((Principal::User { user, scopes: Some(t.scopes) }, metadata)));
+            return Ok(Resolved::Live(Principal::User { user, scopes: Some(t.scopes.clone()) }, Some(t)));
         }
     } else if token.starts_with(crypto::prefix::DEPLOY) {
         if let Some(t) = forgust_db::tokens::find_deploy_token(&state.db, &hash).await? {
-            return Ok(Some((Principal::DeployToken { token: t }, None)));
+            return Ok(Resolved::Live(Principal::DeployToken { token: t }, None));
         }
     } else if token.starts_with(crypto::prefix::JOB)
         && let Some((t, user)) = forgust_db::tokens::find_job_token(&state.db, &hash).await?
     {
         // the job acts as its user: a blocked user's jobs lose access too
         if !user.is_active() {
-            return Ok(None);
+            return Ok(Resolved::Unknown);
         }
-        return Ok(Some((Principal::Job { token_id: t.id, project_id: t.project_id, user }, None)));
+        return Ok(Resolved::Live(Principal::Job { token_id: t.id, project_id: t.project_id, user }, None));
     }
-    Ok(None)
+    Ok(Resolved::Unknown)
 }
 
-/// The route where a personal access token describes itself (see [`Viewer`]).
-pub const TOKEN_SELF_ROUTE: &str = "/api/v1/user/tokens/self";
-
-/// The token a request carries in `PRIVATE-TOKEN` or `Authorization: Bearer`.
-fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
-    headers
-        .get("private-token")
-        .and_then(|v| v.to_str().ok())
-        .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
-        .map(str::trim)
-}
-
-/// Why a token that [`principal_from_token`] turned down fails: a personal
-/// access token still on record says whether it was revoked or has expired
-/// (its holder knows it was real); anything else is just unauthorized.
-pub async fn token_refusal(state: &AppState, token: &str, ip: Option<&str>) -> Result<ApiError, ApiError> {
-    if !token.starts_with(crypto::prefix::PERSONAL) {
-        return Ok(ApiError::Unauthorized);
+/// The 401 for a token that did not resolve, saying why when it may.
+async fn token_rejection(state: &AppState, parts: &Parts, resolved: Resolved) -> ApiError {
+    match resolved {
+        Resolved::Refused(r) => {
+            let ip = ClientIp::of(state, &parts.headers, &parts.extensions).text();
+            ApiError::TokenRefused(r.reason(state, ip.as_deref()).await)
+        }
+        Resolved::Live(..) | Resolved::Unknown => ApiError::Unauthorized,
     }
-    let Some(refusal) = forgust_db::tokens::pat_refusal(&state.db, &crypto::token_hash(token)).await? else {
-        return Ok(ApiError::Unauthorized);
-    };
-    let (reason, message) = if refusal.revoked { ("revoked", "token revoked") } else { ("expired", "token expired") };
-    crate::services::audit_throttled(
-        state,
-        &Principal::Anonymous,
-        "token_refused",
-        Some(("user", refusal.user_id)),
-        serde_json::json!({ "reason": reason, "token_id": refusal.id }),
-        ip,
-    )
-    .await;
-    Ok(ApiError::TokenRefused(message))
 }
 
 /// Sent by the web app on requests made within a minute of the person's last
@@ -257,21 +263,28 @@ pub fn is_active(headers: &axum::http::HeaderMap) -> bool {
     headers.contains_key(ACTIVE_HEADER)
 }
 
+fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("private-token")
+        .and_then(|v| v.to_str().ok())
+        .or_else(|| headers.get(axum::http::header::AUTHORIZATION).and_then(|v| v.to_str().ok()).and_then(|v| v.strip_prefix("Bearer ")))
+        .map(str::trim)
+}
+
 enum Credential {
-    Token(Principal, Option<forgust_db::tokens::AccessToken>),
+    Token(Principal),
     Session { user: User, csrf: String, impersonator: Option<i64> },
 }
 
-async fn identify(parts: &Parts, state: &AppState, include_metadata: bool) -> Result<Option<Credential>, ApiError> {
+async fn identify(parts: &Parts, state: &AppState) -> Result<Option<Credential>, ApiError> {
     if let Some(InProcess(p)) = parts.extensions.get::<InProcess>() {
-        return Ok(Some(Credential::Token(p.clone(), None)));
+        return Ok(Some(Credential::Token(p.clone())));
     }
     if let Some(token) = header_token(&parts.headers) {
-        let Some((p, metadata)) = resolve_token(state, token, include_metadata).await? else {
-            let ip = ClientIp::of(state, &parts.headers, &parts.extensions).text();
-            return Err(token_refusal(state, token, ip.as_deref()).await?);
+        return match resolve_token(state, token).await? {
+            Resolved::Live(p, _) => Ok(Some(Credential::Token(p))),
+            other => Err(token_rejection(state, parts, other).await),
         };
-        return Ok(Some(Credential::Token(p, metadata)));
     }
     let jar = CookieJar::from_headers(&parts.headers);
     if let Some(c) = session_cookie(&state.cfg, &jar)
@@ -287,10 +300,6 @@ async fn identify(parts: &Parts, state: &AppState, include_metadata: bool) -> Re
 /// `read_api` for reads).
 pub struct Viewer(pub Principal);
 
-/// Metadata for the personal access token authenticated on the self route.
-#[derive(Clone)]
-pub(crate) struct TokenSelf(pub forgust_db::tokens::AccessToken);
-
 /// A principal the server hands to `/api/v1` itself: the MCP server's code
 /// mode calls the API in-process as its caller, already authenticated. It
 /// stands in for the token only: its scopes are checked as a token's. Only
@@ -303,19 +312,13 @@ impl FromRequestParts<AppState> for Viewer {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
         let read_only = matches!(parts.method, Method::GET | Method::HEAD | Method::OPTIONS);
-        let token_self = read_only && route_of(parts) == TOKEN_SELF_ROUTE;
-        match identify(parts, state, token_self).await? {
+        match identify(parts, state).await? {
             None => Ok(Viewer(Principal::Anonymous)),
-            Some(Credential::Token(p, metadata)) => {
-                // a personal access token may always read about itself, whatever its scopes
-                let about_itself = token_self && matches!(p, Principal::User { scopes: Some(_), .. });
-                let ok = about_itself || if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
+            Some(Credential::Token(p)) => {
+                let ok = if read_only { p.has_scope("read_api") || p.has_scope("api") } else { p.has_scope("api") };
                 if !ok || matches!(p, Principal::DeployToken { .. } | Principal::Job { .. }) {
                     refused(state, parts, &p, "token_scope_refused", None).await;
                     return Err(ApiError::forbidden("token scope does not allow this request"));
-                }
-                if let Some(metadata) = metadata {
-                    parts.extensions.insert(TokenSelf(metadata));
                 }
                 Ok(Viewer(p))
             }
@@ -381,7 +384,7 @@ impl FromRequestParts<AppState> for VersionShown {
         }
         let shown = match parts.headers.get("job-token").and_then(|v| v.to_str().ok()) {
             Some(token) => principal_from_token(state, token.trim()).await?.is_some(),
-            None => identify(parts, state, false).await?.is_some(),
+            None => identify(parts, state).await?.is_some(),
         };
         if shown { Ok(VersionShown) } else { Err(ApiError::Unauthorized) }
     }
@@ -398,6 +401,27 @@ impl FromRequestParts<AppState> for SignedIn {
         match p.direct_user() {
             Some(u) => Ok(SignedIn(u.clone(), p)),
             None => Err(ApiError::Unauthorized),
+        }
+    }
+}
+
+/// Extractor for the route where a personal access token describes itself:
+/// its row, whatever its scopes (it reads only about itself). A browser
+/// session has no token to describe (400); no credentials at all is a 401.
+pub struct PersonalToken(pub forgust_db::tokens::AccessToken);
+
+impl FromRequestParts<AppState> for PersonalToken {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> Result<Self, Self::Rejection> {
+        let not_one = || ApiError::bad("this request is not made with a personal access token");
+        let Some(token) = header_token(&parts.headers) else {
+            return Err(if identify(parts, state).await?.is_some() { not_one() } else { ApiError::Unauthorized });
+        };
+        match resolve_token(state, token).await? {
+            Resolved::Live(_, Some(t)) => Ok(PersonalToken(t)),
+            Resolved::Live(_, None) => Err(not_one()),
+            other => Err(token_rejection(state, parts, other).await),
         }
     }
 }

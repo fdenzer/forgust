@@ -10747,9 +10747,13 @@ export interface components {
              */
             last_used_at?: string | null;
             name: string;
+            /** @description Always false: a revoked token gets a 401 here (kept for GitLab's shape). */
+            revoked: boolean;
             scopes: string[];
             /** @description The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept. */
             token_prefix?: string | null;
+            /** Format: int64 */
+            user_id: number;
         };
         ServerVersion: {
             name: string;

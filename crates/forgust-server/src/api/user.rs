@@ -452,6 +452,7 @@ pub async fn list_tokens(State(state): State<AppState>, SignedIn(u, _): SignedIn
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct SelfToken {
     pub id: i64,
+    pub user_id: i64,
     pub name: String,
     /// The secret's first characters (`fgpat-` and 8 more); None for tokens made before it was kept.
     pub token_prefix: Option<String>,
@@ -460,6 +461,8 @@ pub struct SelfToken {
     /// The last use before this request.
     pub last_used_at: Option<chrono::DateTime<chrono::Utc>>,
     pub created_at: chrono::DateTime<chrono::Utc>,
+    /// Always false: a revoked token gets a 401 here (kept for GitLab's shape).
+    pub revoked: bool,
 }
 
 /// The personal access token this request is made with: its name, scopes,
@@ -475,21 +478,18 @@ pub struct SelfToken {
             body = crate::error::ErrorBody, headers(("WWW-Authenticate" = String, description = "Bearer challenge for a revoked or expired token")))
     )
 )]
-pub(crate) async fn token_self(
-    SignedIn(_, _): SignedIn,
-    metadata: Option<axum::Extension<crate::auth::TokenSelf>>,
-) -> ApiResult<Json<SelfToken>> {
-    let axum::Extension(crate::auth::TokenSelf(t)) =
-        metadata.ok_or_else(|| ApiError::bad("this request is not made with a personal access token"))?;
-    Ok(Json(SelfToken {
+pub(crate) async fn token_self(crate::auth::PersonalToken(t): crate::auth::PersonalToken) -> Json<SelfToken> {
+    Json(SelfToken {
         id: t.id,
+        user_id: t.user_id,
         name: t.name,
         token_prefix: t.token_prefix,
         scopes: t.scopes,
         expires_at: t.expires_at,
         last_used_at: t.last_used_at,
         created_at: t.created_at,
-    }))
+        revoked: t.revoked,
+    })
 }
 
 /// Create a personal access token, shown this once (needs a signed-in browser session of the account and, with email on, a confirmed address); `admin_mode` is for administrators.

@@ -7,6 +7,12 @@ use forgust_storage::StorageError;
 
 pub type ApiResult<T> = Result<T, ApiError>;
 
+/// A refused token's reason as a `WWW-Authenticate` challenge's parameters
+/// (RFC 6750, 3.1), for clients that read only the headers.
+pub fn invalid_token_challenge(why: &str) -> String {
+    format!("error=\"invalid_token\", error_description=\"{why}\"")
+}
+
 #[derive(Serialize, utoipa::ToSchema)]
 pub struct ErrorBody {
     error: &'static str,
@@ -83,12 +89,10 @@ impl IntoResponse for ApiError {
             tracing::error!(error, "internal error");
         }
         let mut resp = (status, Json(ErrorBody { error: code, message: self.to_string() })).into_response();
-        if let ApiError::TokenRefused(why) = &self {
-            // RFC 6750, 3.1: the reason in the challenge, for clients that read headers only
-            let challenge = format!("Bearer error=\"invalid_token\", error_description=\"{why}\"");
-            if let Ok(v) = axum::http::HeaderValue::from_str(&challenge) {
-                resp.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, v);
-            }
+        if let ApiError::TokenRefused(why) = &self
+            && let Ok(v) = axum::http::HeaderValue::from_str(&format!("Bearer {}", invalid_token_challenge(why)))
+        {
+            resp.headers_mut().insert(axum::http::header::WWW_AUTHENTICATE, v);
         }
         resp
     }
