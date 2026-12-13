@@ -417,7 +417,7 @@ function Tokens() {
               const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));
               const archived = tokens.filter((t) => t.archived_at);
               const row = (t: S["AccessToken"], extra: ReactNode, action: ReactNode) => (
-                <div className={"item" + fresh.fresh(t.id)} key={t.id}>
+                <div className={"item wrap" + fresh.fresh(t.id)} key={t.id}>
                   <div className="grow">
                     <strong>{t.name}</strong>
                     {t.token_prefix && <code className="small faint"> {t.token_prefix}…</code>}
