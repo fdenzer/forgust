@@ -5999,6 +5999,8 @@ export interface components {
             archives_at?: string | null;
             /** Format: date-time */
             created_at: string;
+            /** @description Whether `expires_at` has passed, by the server's clock (not the browser's). */
+            expired: boolean;
             /** Format: date-time */
             expires_at?: string | null;
             /** @description In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token. */

@@ -421,7 +421,8 @@ function Tokens() {
           {!adding && <ErrorBox error={error} />}
           <Q q={list}>
             {(tokens) => {
-              const expired = (t: S["AccessToken"]) => !!t.expires_at && Date.parse(t.expires_at) <= Date.now();
+              // the server's clock decides, as it does for deleting: the browser's may run ahead
+              const expired = (t: S["AccessToken"]) => t.expired;
               const isActive = (t: S["AccessToken"]) => !t.revoked && (!expired(t) || t.has_unexpired_refresh_token);
               const active = tokens.filter((t) => !t.archived_at && isActive(t));
               const inactive = tokens.filter((t) => !t.archived_at && !isActive(t));

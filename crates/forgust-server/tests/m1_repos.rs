@@ -695,6 +695,9 @@ async fn invalid_tokens_move_to_the_archive(pool: sqlx::PgPool) {
     assert_eq!(archived, ["both", "expired-46d", "revoked-8d"]);
     assert_eq!(list.as_array().unwrap().len(), 6, "archived, not deleted");
     assert!(find(&list, "both")["archives_at"].is_null());
+    // expired by the server's clock, which the page sorts by
+    let expired = |name: &str| find(&list, name)["expired"].as_bool().unwrap();
+    assert!(expired("expired-44d") && expired("both") && !expired("live") && !expired("revoked-6d"));
     let revoked = find(&list, "revoked-8d");
     let revoked_at = chrono::DateTime::parse_from_rfc3339(revoked["revoked_at"].as_str().unwrap()).unwrap();
     let archived_at = chrono::DateTime::parse_from_rfc3339(revoked["archived_at"].as_str().unwrap()).unwrap();

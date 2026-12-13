@@ -17,6 +17,8 @@ pub struct AccessToken {
     pub token_prefix: Option<String>,
     pub scopes: Vec<String>,
     pub expires_at: Option<DateTime<Utc>>,
+    /// Whether `expires_at` has passed, by the server's clock (not the browser's).
+    pub expired: bool,
     /// In token lists, whether an unused, unexpired OAuth refresh token is associated with this unrevoked token.
     pub has_unexpired_refresh_token: bool,
     pub revoked: bool,
@@ -83,6 +85,7 @@ pub async fn find_pat_with_user(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<O
                 token_prefix: r.token_prefix,
                 scopes: r.scopes,
                 expires_at: r.expires_at,
+                expired: false,
                 has_unexpired_refresh_token: false,
                 revoked: r.revoked,
                 revoked_at: r.revoked_at,
@@ -195,6 +198,7 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
         AccessToken,
         r#"SELECT id, user_id, name, token_prefix, scopes, expires_at, revoked, revoked_at, last_used_at, created_at, mcp_used_at,
                   CASE WHEN deadline <= now() THEN deadline END AS archived_at,
+                  coalesce(expires_at <= now(), false) AS "expired!",
                   (NOT revoked AND EXISTS (
                       SELECT 1 FROM oauth_refresh_tokens r
                        WHERE r.user_id = t.user_id AND r.access_token_id = t.id AND r.expires_at >= now() AND r.used_at IS NULL

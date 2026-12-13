@@ -10224,6 +10224,7 @@
           "user_id",
           "name",
           "scopes",
+          "expired",
           "has_unexpired_refresh_token",
           "revoked",
           "created_at"
@@ -10248,6 +10249,10 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "expired": {
+            "type": "boolean",
+            "description": "Whether `expires_at` has passed, by the server's clock (not the browser's)."
           },
           "expires_at": {
             "type": [
