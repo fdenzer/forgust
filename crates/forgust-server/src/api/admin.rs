@@ -812,7 +812,7 @@ pub async fn revoke_user_session(
 #[utoipa::path(post, path = "/api/v1/admin/users/{id}/revoke_tokens", responses((status = 200)), tag = "admin")]
 pub async fn revoke_tokens(State(state): State<AppState>, Admin(_, p): Admin, Path(id): Path<i64>) -> ApiResult<Json<serde_json::Value>> {
     let u = person(&state, id).await?;
-    let n = forgust_db::admin::revoke_personal_tokens(&state.db, u.id).await?;
+    let n = forgust_db::tokens::revoke_all_pats(&state.db, u.id).await?;
     services::audit(&state, &p, "tokens_revoked", Some(("user", u.id)), json!({ "count": n }), None).await;
     Ok(Json(json!({ "revoked": n })))
 }

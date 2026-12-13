@@ -11,7 +11,7 @@ const SCOPES = ["api", "read_api", "read_repository", "write_repository", "mcp"]
 /** Project or group access tokens (bot users, ADR-0015). */
 /**
  * A list behind `url`, with its create (POST `url`) and delete (DELETE
- * `url/id`): both refresh the list, and either one's error shows in `error`.
+ * `url/id`): both refresh the list (`refresh`, for other writes), and either one's error shows in `error`.
  */
 export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, onAdded: (n: N) => void) {
   const qc = useQueryClient();
@@ -27,7 +27,7 @@ export function useCrudList<T, N = unknown>(queryKey: unknown[], url: string, on
     onError: setError,
   });
   const remove = useMutation({ mutationFn: (id: number) => api.del(`${url}/${id}`), onSuccess: refresh, onError: setError });
-  return { list, add, remove, error, setError };
+  return { list, add, remove, refresh, error, setError };
 }
 
 export function AccessTokens({ base, title, description }: { base: string; title: string; description: ReactNode }) {
