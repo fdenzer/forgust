@@ -217,15 +217,22 @@ pub async fn list_pats(e: impl PgExecutor<'_>, user_id: i64) -> Result<Vec<Acces
     .await
 }
 
-/// Whether a personal access token is revoked or expired, using the database clock.
-pub async fn pat_status(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<(bool, bool)>> {
-    let status = sqlx::query!(
-        r#"SELECT revoked, COALESCE(expires_at <= now(), false) AS "expired!" FROM personal_access_tokens WHERE token_hash = $1"#,
+pub struct PatRefusal {
+    pub id: i64,
+    pub user_id: i64,
+    pub revoked: bool,
+}
+
+/// A revoked or expired token whose owner is active, using the database clock.
+pub async fn pat_refusal(e: impl PgExecutor<'_>, hash: &[u8]) -> Result<Option<PatRefusal>> {
+    sqlx::query_as!(
+        PatRefusal,
+        "SELECT t.id, t.user_id, t.revoked FROM personal_access_tokens t JOIN users u ON u.id = t.user_id
+         WHERE t.token_hash = $1 AND u.state = 'active' AND (t.revoked OR t.expires_at <= now())",
         hash
     )
     .fetch_optional(e)
-    .await?;
-    Ok(status.map(|row| (row.revoked, row.expired)))
+    .await
 }
 
 /// Revoke every live personal access token of a user; how many were live.

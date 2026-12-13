@@ -79,10 +79,14 @@ fn rpc_result(id: Value, result: Value) -> Value {
 }
 
 /// 401 that points clients at the OAuth metadata (MCP's authorization spec).
-fn unauthorized(state: &AppState, path: &str, message: &str) -> Response {
+fn unauthorized(state: &AppState, path: &str, message: &str, known_refusal: bool) -> Response {
     let mut r = (StatusCode::UNAUTHORIZED, Json(json!({ "error": "invalid_token", "error_description": message }))).into_response();
     let meta = format!("{}/.well-known/oauth-protected-resource{path}", state.cfg.server.external_url);
-    if let Ok(v) = HeaderValue::from_str(&format!("Bearer resource_metadata=\"{meta}\"")) {
+    let mut challenge = format!("Bearer resource_metadata=\"{meta}\"");
+    if known_refusal {
+        challenge.push_str(&format!(", error=\"invalid_token\", error_description=\"{message}\""));
+    }
+    if let Ok(v) = HeaderValue::from_str(&challenge) {
         r.headers_mut().insert(header::WWW_AUTHENTICATE, v);
     }
     r
@@ -105,11 +109,18 @@ async fn caller(
         .map(str::trim)
         .filter(|t| !t.is_empty());
     let Some(token) = token else {
-        return Err(unauthorized(state, path, "a personal, project or group access token is required (Bearer)"));
+        return Err(unauthorized(state, path, "a personal, project or group access token is required (Bearer)", false));
     };
     let principal = match crate::auth::principal_from_token(state, token).await {
         Ok(Some(p)) => p,
-        Ok(None) => return Err(unauthorized(state, path, "invalid or expired token")),
+        Ok(None) => {
+            let response = match crate::auth::token_refusal(state, token, ip.text().as_deref()).await {
+                Ok(crate::error::ApiError::TokenRefused(message)) => unauthorized(state, path, message, true),
+                Ok(_) => unauthorized(state, path, "invalid or expired token", false),
+                Err(e) => e.into_response(),
+            };
+            return Err(response);
+        }
         Err(e) => return Err(e.into_response()),
     };
     let Principal::User { user, .. } = &principal else {

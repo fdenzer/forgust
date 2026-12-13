@@ -226,16 +226,24 @@ fn header_token(headers: &axum::http::HeaderMap) -> Option<&str> {
 /// Why a token that [`principal_from_token`] turned down fails: a personal
 /// access token still on record says whether it was revoked or has expired
 /// (its holder knows it was real); anything else is just unauthorized.
-pub async fn token_refusal(state: &AppState, token: &str) -> Result<ApiError, ApiError> {
+pub async fn token_refusal(state: &AppState, token: &str, ip: Option<&str>) -> Result<ApiError, ApiError> {
     if !token.starts_with(crypto::prefix::PERSONAL) {
         return Ok(ApiError::Unauthorized);
     }
-    let status = forgust_db::tokens::pat_status(&state.db, &crypto::token_hash(token)).await?;
-    Ok(match status {
-        Some((true, _)) => ApiError::TokenRefused("token revoked"),
-        Some((false, true)) => ApiError::TokenRefused("token expired"),
-        _ => ApiError::Unauthorized,
-    })
+    let Some(refusal) = forgust_db::tokens::pat_refusal(&state.db, &crypto::token_hash(token)).await? else {
+        return Ok(ApiError::Unauthorized);
+    };
+    let (reason, message) = if refusal.revoked { ("revoked", "token revoked") } else { ("expired", "token expired") };
+    crate::services::audit_throttled(
+        state,
+        &Principal::Anonymous,
+        "token_refused",
+        Some(("user", refusal.user_id)),
+        serde_json::json!({ "reason": reason, "token_id": refusal.id }),
+        ip,
+    )
+    .await;
+    Ok(ApiError::TokenRefused(message))
 }
 
 /// Sent by the web app on requests made within a minute of the person's last
@@ -260,7 +268,8 @@ async fn identify(parts: &Parts, state: &AppState, include_metadata: bool) -> Re
     }
     if let Some(token) = header_token(&parts.headers) {
         let Some((p, metadata)) = resolve_token(state, token, include_metadata).await? else {
-            return Err(token_refusal(state, token).await?);
+            let ip = ClientIp::of(state, &parts.headers, &parts.extensions).text();
+            return Err(token_refusal(state, token, ip.as_deref()).await?);
         };
         return Ok(Some(Credential::Token(p, metadata)));
     }
