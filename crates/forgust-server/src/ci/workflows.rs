@@ -1,8 +1,6 @@
 //! Pipelines from `.forgust/workflows`, for Forgust runners.
 //!
-//! One source of CI per commit: when the commit has a workflow file, its
-//! workflows are the only CI (`.gitlab-ci.yml` is ignored); each workflow the
-//! event triggers becomes a pipeline of its own. A file that doesn't read, or
+//! Each workflow the event triggers becomes a pipeline of its own. A file that doesn't read, or
 //! a workflow that doesn't plan, still makes a failed pipeline that says why.
 
 use anyhow::Context as _;
@@ -20,23 +18,22 @@ use crate::ci::pipeline::{Created, Trigger};
 use crate::events::Event as AppEvent;
 use crate::state::AppState;
 
-/// Where a workflow job sits in `ci_builds.spec`: a key of its own, so it is
-/// never read as a `.gitlab-ci.yml` job.
+/// Where a workflow job sits in `ci_builds.spec`.
 const SPEC_KEY: &str = "forgust_workflow";
 /// Largest workflow file read.
 const MAX_FILE: usize = 512 * 1024;
 /// Most workflow files read from one commit.
 const MAX_FILES: usize = 50;
 
-/// The planned job of a workflow build; None for a `.gitlab-ci.yml` one.
+/// The planned job of a build (None only for a spec that no longer reads).
 pub fn planned_job(b: &Build) -> Option<PlannedJob> {
     b.spec.get(SPEC_KEY).and_then(|v| PlannedJob::deserialize(v).ok())
 }
 
-/// Whether `b` is a workflow job, and one field of its planned job, read
-/// without the rest (job lists read a few fields of every job).
-pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<Option<&'a serde_json::Value>> {
-    b.spec.get(SPEC_KEY).map(|p| p.get(field))
+/// One field of a build's planned job, read without the rest (job lists
+/// read a few fields of every job).
+pub fn planned_field<'a>(b: &'a Build, field: &str) -> Option<&'a serde_json::Value> {
+    b.spec.get(SPEC_KEY)?.get(field)
 }
 
 /// A workflow file at the commit: its path and its text (or why it can't be read).
@@ -190,7 +187,7 @@ fn event_name(source: &str, tag: bool) -> Option<&'static str> {
         "push" => "push",
         "merge_request_event" => "merge_request",
         "web" => "manual",
-        "api" | "trigger" => "api",
+        "api" => "api",
         "schedule" => "schedule",
         _ => return None,
     })
@@ -457,8 +454,8 @@ impl<'a> Pinner<'a> {
 }
 
 /// `ctx` for `wf`: on a manual run, the run's variables that `wf` declares
-/// as inputs are its inputs; every variable stays a pipeline variable too
-/// (as for `.gitlab-ci.yml`), so one `wf` doesn't declare isn't an error.
+/// as inputs are its inputs; every variable stays a pipeline variable too,
+/// so one `wf` doesn't declare isn't an error.
 fn with_inputs(ctx: &forgust_workflows::Context, wf: &Workflow, t: &Trigger<'_>) -> forgust_workflows::Context {
     let mut ctx = ctx.clone();
     if let (Event::Manual, Some(manual)) = (&ctx.event, &wf.on.manual) {
@@ -516,10 +513,7 @@ async fn insert(
             yaml_errors: planned.as_ref().err().map(String::as_str),
             variables_enc: variables_enc.as_deref(),
             commit_title: s.commit.as_ref().map(|c| c.subject.as_str()),
-            auto_cancel: "conservative",
-            auto_cancel_on_job_failure: "none",
-            upstream_build_id: None,
-            workflow: Some((name, file)),
+            workflow: (name, file),
         },
     )
     .await?;
@@ -527,20 +521,18 @@ async fn insert(
         let depth = depths(jobs);
         for (job, depth) in jobs.iter().zip(depth) {
             let spec = serde_json::json!({ SPEC_KEY: job });
-            // workflows have no stages: no stage name, and a column per depth in
-            // `needs` (pages group jobs by `stage_idx`)
+            // a column per depth in `needs` (pages group jobs by `depth`)
             let id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
                     pipeline_id,
                     project_id: t.project_id,
                     name: &job.name,
-                    stage: "",
-                    stage_idx: depth,
+                    depth,
                     status: "created",
                     when_: when_str(job.when),
                     allow_failure: job.allow_failure == AllowFailure::Yes,
-                    needs: Some(&job.needs),
+                    needs: &job.needs,
                     spec: &spec,
                     retry_max: i32::from(job.retry.max),
                     retry_when: &crate::ci::pipeline::retry_rules(&job.retry.when, &job.retry.exit_codes),
@@ -552,9 +544,8 @@ async fn insert(
                 },
             )
             .await?;
-            if let Some(e) = &job.environment {
-                let env = environment_spec(e);
-                crate::ci::environments::on_job_created(&mut tx, &s.project, id, &env, t.git_ref, t.tag, t.sha, t.user_id).await?;
+            if let Some(env) = &job.environment {
+                crate::ci::environments::on_job_created(&mut tx, &s.project, id, env, t.git_ref, t.tag, t.sha, t.user_id).await?;
             }
         }
     }
@@ -692,7 +683,6 @@ pub async fn runner_job(
     let planned = planned_job(build).context("not a workflow job")?;
     let pipeline = forgust_db::ci::pipeline(db, build.pipeline_id).await?.context("pipeline missing")?;
     let project = forgust_db::projects::find(db, build.project_id).await?.context("project missing")?;
-    let workflow_file = pipeline.workflow_file.clone().unwrap_or_default();
     let user = match build.user_id {
         Some(u) => forgust_db::users::find(db, u).await?,
         None => None,
@@ -715,14 +705,7 @@ pub async fn runner_job(
         state,
         &crate::ci::variables::PipelineInfo {
             project: &project,
-            git_ref: &pipeline.git_ref,
-            tag: pipeline.tag,
-            sha: &pipeline.sha,
-            before_sha: &pipeline.before_sha,
-            source: &pipeline.source,
-            protected: pipeline.protected,
-            pipeline: Some(&pipeline),
-            config_path: &workflow_file,
+            pipeline: &pipeline,
             user: user.as_ref(),
             commit: commit.as_ref(),
             mr: mr.as_ref(),
@@ -731,17 +714,14 @@ pub async fn runner_job(
     predefined.extend(crate::ci::variables::job_vars(state, &project, build, runner, token, planned.node));
     predefined.extend(crate::ci::builtin_job_variables(state, &project, &pipeline, user.as_ref(), i64::from(build.timeout_secs)).await?);
     // where it deploys, and its OIDC tokens
-    let environment = planned.environment.as_ref().map(environment_spec);
-    let id_tokens: forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken> =
-        planned.id_tokens.iter().map(|(k, aud)| (k.clone(), forgust_ci_config::job::IdToken { aud: aud.clone() })).collect();
     let deploys = crate::ci::environments::Deploys {
         project: &project,
         pipeline: &pipeline,
         build,
         user: user.as_ref(),
         runner_id: runner.id,
-        environment: environment.as_ref(),
-        id_tokens: &id_tokens,
+        environment: planned.environment.as_ref(),
+        id_tokens: &planned.id_tokens,
     };
     predefined.extend(deploys.variables(state).await?);
 
@@ -764,7 +744,7 @@ pub async fn runner_job(
     // the jobs it needs (their latest tries): what they give it
     let builds = if planned.needs.is_empty() { vec![] } else { forgust_db::ci::builds_of_pipeline(db, build.pipeline_id).await? };
     // the dotenv reports of the jobs whose artifacts it downloads, earlier jobs
-    // first, over its own variables (as for `.gitlab-ci.yml`)
+    // first, over its own variables
     let downloads: Vec<&Build> = planned.artifacts_from.iter().filter_map(|n| latest(&builds, n)).collect();
     env.extend(crate::ci::variables::dotenv_of(db, &downloads).await?.into_iter().map(var));
     // file variables are written out by the step agent
@@ -791,18 +771,6 @@ pub async fn runner_job(
     job.needs = needs;
     resolve_transfers(state, &mut job, build, &builds, &pipeline, &cache_files).await?;
     Ok(job)
-}
-
-/// A planned job's environment, as the server's deployments take it.
-pub fn environment_spec(e: &forgust_workflows::plan::PlannedEnvironment) -> forgust_ci_config::job::Environment {
-    forgust_ci_config::job::Environment {
-        name: e.name.clone(),
-        url: e.url.clone(),
-        action: e.action.clone(),
-        on_stop: e.on_stop.clone(),
-        auto_stop_in: e.auto_stop_in.clone(),
-        deployment_tier: e.deployment_tier.clone(),
-    }
 }
 
 /// The latest try of the job named `name` (a retry replaces it).
@@ -929,8 +897,8 @@ impl GitHubVars<'_> {
             plain("GITHUB_RUN_NUMBER", pl.iid.to_string()),
             plain("GITHUB_RUN_ATTEMPT", self.build.attempt.to_string()),
             plain("GITHUB_JOB", self.build.name.clone()),
-            plain("GITHUB_WORKFLOW", pl.workflow.clone().unwrap_or_default()),
-            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file.clone().unwrap_or_default(), git_ref.full())),
+            plain("GITHUB_WORKFLOW", pl.workflow.clone()),
+            plain("GITHUB_WORKFLOW_REF", format!("{}/{}@{}", p.full_path, pl.workflow_file, git_ref.full())),
         ]);
         out.push(forgust_runner_protocol::job::EnvVar {
             name: "GITHUB_EVENT_PATH".into(),

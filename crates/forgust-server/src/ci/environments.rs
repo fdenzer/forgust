@@ -4,14 +4,13 @@
 //! deploy; `auto_stop_in` stops an environment later through its `on_stop` job.
 
 use anyhow::Context as _;
-use forgust_ci_config::job::Environment as EnvSpec;
 use forgust_db::ci::Build;
 use forgust_db::environments as edb;
 use forgust_db::projects::Project;
+use forgust_workflows::plan::PlannedEnvironment as EnvSpec;
 use sha2::Digest;
 use sqlx::PgConnection;
 
-use crate::ci::pipeline::StoredSpec;
 use crate::state::AppState;
 
 /// GitLab's `CI_ENVIRONMENT_SLUG`: lower case, DNS-safe, at most 24
@@ -54,15 +53,12 @@ pub fn tier_of(env: &EnvSpec) -> String {
     .into()
 }
 
-/// A job's `environment:`, of a `.gitlab-ci.yml` job or a workflow's.
+/// A job's `environment:` (read alone: job lists ask it of every job).
 pub fn env_of(b: &Build) -> Option<EnvSpec> {
-    match crate::ci::workflows::planned_job(b) {
-        Some(p) => p.environment.as_ref().map(crate::ci::workflows::environment_spec),
-        None => StoredSpec::of(b).ok().and_then(|s| s.job.environment),
-    }
+    crate::ci::workflows::planned_field(b, "environment").and_then(|v| serde::Deserialize::deserialize(v).ok())
 }
 
-/// What a job that deploys gets, from either kind of runner: its
+/// What a job that deploys gets: its
 /// environment's variables, and its `id_tokens` (OIDC tokens, masked).
 pub struct Deploys<'a> {
     pub project: &'a Project,
@@ -71,7 +67,8 @@ pub struct Deploys<'a> {
     pub user: Option<&'a forgust_db::users::User>,
     pub runner_id: i64,
     pub environment: Option<&'a EnvSpec>,
-    pub id_tokens: &'a forgust_ci_config::IndexMap<String, forgust_ci_config::job::IdToken>,
+    /// Variable name, audiences.
+    pub id_tokens: &'a [(String, Vec<String>)],
 }
 
 impl Deploys<'_> {
@@ -83,13 +80,13 @@ impl Deploys<'_> {
             let tier = tier_of(env);
             let protected = edb::protected(&state.db, self.project.id).await?.iter().any(|r| r.matches(&env.name));
             out.extend([
-                Var::public("CI_ENVIRONMENT_NAME", env.name.clone()),
-                Var::public("CI_ENVIRONMENT_SLUG", slug(&env.name)),
-                Var::public("CI_ENVIRONMENT_ACTION", env.action.clone()),
-                Var::public("CI_ENVIRONMENT_TIER", tier.clone()),
+                Var::new("CI_ENVIRONMENT_NAME", env.name.clone()),
+                Var::new("CI_ENVIRONMENT_SLUG", slug(&env.name)),
+                Var::new("CI_ENVIRONMENT_ACTION", env.action.clone()),
+                Var::new("CI_ENVIRONMENT_TIER", tier.clone()),
             ]);
             if let Some(url) = &env.url {
-                out.push(Var::public("CI_ENVIRONMENT_URL", url.clone()));
+                out.push(Var::new("CI_ENVIRONMENT_URL", url.clone()));
             }
             environment = Some((env.name.clone(), tier, protected));
         }
@@ -105,7 +102,7 @@ impl Deploys<'_> {
             timeout_secs: i64::from(self.build.timeout_secs),
         };
         for (name, jwt) in crate::ci::oidc::tokens(state, &facts, self.id_tokens).await? {
-            out.push(Var { key: name, value: jwt, public: false, masked: true, file: false, raw: true });
+            out.push(Var { key: name, value: jwt, masked: true, file: false });
         }
         Ok(out)
     }
@@ -164,11 +161,7 @@ pub async fn on_job_status(state: &AppState, b: &Build, status: &str) -> anyhow:
                         // a workflow's `on-stop` names the job by its key (its name
                         // may be another, or have a matrix's values)
                         .filter(|x| {
-                            !x.retried
-                                && match crate::ci::workflows::planned_job(x) {
-                                    Some(p) => &p.key == name,
-                                    None => &x.name == name,
-                                }
+                            !x.retried && crate::ci::workflows::planned_field(x, "key").and_then(|k| k.as_str()) == Some(name.as_str())
                         })
                         .map(|x| x.id)
                         .next_back(),
