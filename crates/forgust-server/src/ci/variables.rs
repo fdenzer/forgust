@@ -175,7 +175,8 @@ pub fn pipeline_vars(state: &AppState, i: &PipelineInfo<'_>) -> Vec<Var> {
 }
 
 /// Variables that exist only once a job runs.
-pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Runner, token: &str) -> Vec<Var> {
+/// `node`: a matrix job's (1-based index, count), else it's 1 of 1.
+pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Runner, token: &str, node: Option<(u32, u32)>) -> Vec<Var> {
     let ext = state.cfg.server.external_url.as_str();
     let b = build;
     let mut v = vec![
@@ -186,7 +187,7 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         Var::public("CI_JOB_TIMEOUT", b.timeout_secs.to_string()),
         Var::public("CI_JOB_STARTED_AT", rfc3339(b.started_at.unwrap_or_else(chrono::Utc::now))),
         Var::public("CI_JOB_MANUAL", (b.when_ == "manual").to_string()),
-        Var::public("CI_NODE_TOTAL", "1"),
+        Var::public("CI_NODE_TOTAL", node.map_or(1, |(_, total)| total).to_string()),
         Var::public("CI_RUNNER_ID", runner.id.to_string()),
         Var::public("CI_RUNNER_DESCRIPTION", runner.description.clone()),
         Var::public("CI_RUNNER_TAGS", serde_json::to_string(&runner.tags).unwrap_or_default()),
@@ -195,6 +196,9 @@ pub fn job_vars(state: &AppState, project: &Project, build: &Build, runner: &Run
         // carries the real job token, like GitLab's (the runner masks the token in logs)
         Var::secret("CI_REPOSITORY_URL", crate::ci::payload::repo_url_with_token(state, &project.full_path, token)),
     ];
+    if let Some((index, _)) = node {
+        v.push(Var::public("CI_NODE_INDEX", index.to_string()));
+    }
     // a workflow job has no stage
     if !b.stage.is_empty() {
         v.push(Var::public("CI_JOB_STAGE", b.stage.clone()));
@@ -285,6 +289,17 @@ fn expand_with(s: &str, vars: &std::collections::HashMap<String, String>, keep_u
         i += 1;
     }
     out
+}
+
+/// The variables of the dotenv reports of `deps`, the jobs whose artifacts a
+/// job downloads: earlier jobs first (by stage, then id), so later ones win.
+pub async fn dotenv_of(db: &sqlx::PgPool, deps: &[&forgust_db::ci::Build]) -> anyhow::Result<Vec<Var>> {
+    let mut deps = deps.to_vec();
+    deps.sort_by_key(|d| (d.stage_idx, d.id));
+    let ids: Vec<i64> = deps.iter().map(|d| d.id).collect();
+    let mut found = forgust_db::ci::dotenv_of(db, &ids).await?;
+    found.sort_by_key(|(id, _, _)| ids.iter().position(|d| d == id));
+    Ok(found.into_iter().map(|(_, k, v)| Var::public(&k, v)).collect())
 }
 
 #[cfg(test)]

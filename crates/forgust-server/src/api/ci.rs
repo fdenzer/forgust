@@ -467,13 +467,16 @@ impl From<&Build> for JobDto {
             queued_duration,
             trace_size: b.trace_size,
             bridge: spec.as_ref().is_some_and(|s| s.job.trigger.is_some()),
-            environment: spec.as_ref().and_then(|s| s.job.environment.as_ref()).map(|e| JobEnvironment {
+            environment: crate::ci::environments::env_of(b).as_ref().map(|e| JobEnvironment {
                 id: None,
                 name: e.name.clone(),
                 action: e.action.clone(),
                 url: e.url.clone(),
             }),
-            manual_confirmation: spec.as_ref().and_then(|s| s.job.manual_confirmation.clone()),
+            manual_confirmation: match crate::ci::workflows::planned_field(b, "manual_confirmation") {
+                Some(v) => v.and_then(|v| v.as_str()).map(str::to_owned),
+                None => spec.as_ref().and_then(|s| s.job.manual_confirmation.clone()),
+            },
             coverage: None,
             scheduled_at: None,
             downstream: None,
@@ -1717,6 +1720,14 @@ pub async fn create_schedule(
     Ok(Json(schedule_dto(&state, s, true).await?))
 }
 
+/// A schedule a workflow file declares changes with that file only.
+fn from_file(s: &cidb::Schedule) -> ApiResult<()> {
+    match &s.workflow_file {
+        Some(f) => Err(ApiError::conflict(format!("this schedule comes from `{f}` on the default branch: change it there"))),
+        None => Ok(()),
+    }
+}
+
 /// Change a pipeline schedule; the editor becomes its owner (its owner or a Maintainer, who may run its ref).
 #[utoipa::path(put, path = "/api/v1/projects/{id}/pipeline_schedules/{sid}", request_body = ScheduleBody, responses((status = 200, body = ScheduleDto)), tag = "ci")]
 pub async fn update_schedule(
@@ -1727,6 +1738,7 @@ pub async fn update_schedule(
 ) -> ApiResult<Json<ScheduleDto>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
     let current = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    from_file(&current)?;
     // saving makes you the owner: someone else's schedule takes a maintainer
     if !owns_schedule(&state, &p, &proj, &current).await? {
         return Err(ApiError::forbidden("only the owner or a maintainer can edit this schedule"));
@@ -1747,6 +1759,7 @@ pub async fn delete_schedule(
 ) -> ApiResult<Json<serde_json::Value>> {
     let proj = project_for(&state, &p, &id, ProjectAction::Push).await?;
     let s = cidb::schedule(&state.db, proj.id, sid).await?.ok_or(ApiError::NotFound)?;
+    from_file(&s)?;
     // others' schedules: maintainers only
     if !owns_schedule(&state, &p, &proj, &s).await? {
         return Err(ApiError::forbidden("only the owner or a maintainer can delete this schedule"));

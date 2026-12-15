@@ -19,19 +19,27 @@ use super::{TestServer, eventually};
 pub enum Outcome {
     Success,
     Failed,
+    /// Its script failed with this exit code.
+    ExitCode(i32),
 }
 
 /// A job the runner was given, running until [`RunningJob::finish`].
 pub struct RunningJob {
     pub job: Job,
+    log: Log,
     base: String,
-    done: oneshot::Sender<Outcome>,
+    done: oneshot::Sender<(Outcome, std::collections::BTreeMap<String, String>)>,
 }
 
 impl RunningJob {
     /// The job's variable `name` (the last one given wins, as in a shell).
     pub fn var(&self, name: &str) -> Option<&EnvVar> {
         self.job.env.iter().rev().find(|e| e.name == name)
+    }
+
+    /// Write a line to the job's log.
+    pub fn line(&self, text: &str) {
+        self.log.line(text);
     }
 
     /// The value of the job's variable `name`.
@@ -110,7 +118,13 @@ impl RunningJob {
 
     /// The job ends: the runner reports it.
     pub fn finish(self, outcome: Outcome) {
-        let _ = self.done.send(outcome);
+        let _ = self.done.send((outcome, Default::default()));
+    }
+
+    /// The job ends with these outputs (what its `outputs:` gave).
+    pub fn finish_with_outputs(self, outcome: Outcome, outputs: &[(&str, &str)]) {
+        let outputs = outputs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        let _ = self.done.send((outcome, outputs));
     }
 }
 
@@ -129,17 +143,20 @@ impl Executor for Scripted {
         4
     }
 
-    fn run(&self, job: Job, _log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
+    fn run(&self, job: Job, log: Log, mut cancel: Cancel) -> std::pin::Pin<Box<dyn std::future::Future<Output = JobResult> + Send>> {
         let (done, outcome) = oneshot::channel();
-        let sent = self.jobs.send(RunningJob { job, base: self.base.clone(), done });
+        let sent = self.jobs.send(RunningJob { job, log, base: self.base.clone(), done });
         Box::pin(async move {
             if sent.is_err() {
                 return JobResult::failed(FailureReason::RunnerSystemFailure, None);
             }
             tokio::select! {
                 o = outcome => match o {
-                    Ok(Outcome::Success) => JobResult::success(),
-                    Ok(Outcome::Failed) => JobResult::failed(FailureReason::ScriptFailure, Some(1)),
+                    Ok((Outcome::Success, outputs)) => JobResult { outputs, ..JobResult::success() },
+                    Ok((Outcome::Failed, outputs)) => JobResult { outputs, ..JobResult::failed(FailureReason::ScriptFailure, Some(1)) },
+                    Ok((Outcome::ExitCode(code), outputs)) => {
+                        JobResult { outputs, ..JobResult::failed(FailureReason::ScriptFailure, Some(code)) }
+                    }
                     Err(_) => JobResult::failed(FailureReason::RunnerSystemFailure, None),
                 },
                 () = cancel.cancelled() => JobResult::canceled(),

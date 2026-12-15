@@ -50,6 +50,9 @@ pub struct Trigger<'a> {
     /// review, the Smart View), instead of the repository's CI: it runs on
     /// Forgust runners, whatever the commit's CI is.
     pub config: Option<String>,
+    /// The merge request was reopened: its workflows run with the
+    /// `reopened` action (`.gitlab-ci.yml` has no such event).
+    pub reopened: bool,
 }
 
 /// A pipeline Forgust runs itself (built-in Renovate, security scans, AI review, the Smart View's maps): instance
@@ -83,6 +86,7 @@ impl<'a> Trigger<'a> {
             variables: Vec::new(),
             upstream: None,
             config: None,
+            reopened: false,
         }
     }
 }
@@ -220,6 +224,9 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
         (None, None) => crate::ci::workflows::files(state, t.project_id, t.sha).await?,
         (None, Some(_)) => Vec::new(),
     };
+    if t.reopened && workflow_files.is_empty() {
+        return Ok(Created::Skipped("a reopened merge request starts workflows only".into()));
+    }
     let source = match child_config {
         Some(c) => Ok(c),
         None if !workflow_files.is_empty() => Ok(String::new()),
@@ -402,8 +409,7 @@ pub async fn create(state: &AppState, mut t: Trigger<'_>) -> anyhow::Result<Crea
                 pj.job.timeout.as_deref().and_then(parse_duration).unwrap_or(settings.default_timeout_secs as i64).clamp(60, 30 * 86400)
                     as i32;
             let retry = pj.job.retry.clone().unwrap_or_default();
-            let mut retry_when = retry.when.clone();
-            retry_when.extend(retry.exit_codes.iter().map(|c| format!("exit_code:{c}")));
+            let retry_when = retry_rules(&retry.when, &retry.exit_codes);
             let build_id = forgust_db::ci::insert_build(
                 &mut *tx,
                 NewBuild {
@@ -547,6 +553,13 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
     let mut tx = state.db.begin().await?;
     let pipeline = forgust_db::ci::pipeline(&mut *tx, pipeline_id).await?.context("pipeline vanished")?;
     let mut builds = forgust_db::ci::lock_pipeline_builds(&mut tx, pipeline_id).await?;
+    // waiting for its `concurrency` group: nothing starts until it's its turn
+    if pipeline.status == "waiting_for_resource"
+        && builds.iter().all(|b| b.status == "created")
+        && forgust_db::ci::group_waits(&mut *tx, pipeline_id).await?
+    {
+        return Ok(());
+    }
     let mut queued = false;
     let mut changed: Vec<usize> = Vec::new();
 
@@ -623,6 +636,11 @@ pub async fn process(state: &AppState, pipeline_id: i64) -> anyhow::Result<()> {
         crate::ci::on_pipeline_status(state, &pipeline).await;
         // `refs/pipelines/<id>` keeps the commit fetchable while jobs may run
         // (a retry or a played job makes the pipeline active again)
+        if (is_complete(status) || status == "manual")
+            && let Err(e) = Box::pin(crate::ci::workflows::group_moves_on(state, &pipeline)).await
+        {
+            tracing::warn!(pipeline_id, error = %e, "the next pipeline of the group not started");
+        }
         if is_complete(status) {
             crate::services::notify::pipeline_finished(state, &pipeline, status).await;
             // findings are resolved by the default branch's scans only: not a
@@ -751,6 +769,12 @@ pub fn pipeline_status<'a>(builds: impl IntoIterator<Item = &'a Build>) -> &'sta
         return if has("manual") { "manual" } else { "skipped" };
     }
     "success"
+}
+
+/// A job's retry rules as a build keeps them, which [`should_retry`] reads:
+/// the reasons, then `exit_code:N` for each exit code.
+pub fn retry_rules(when: &[String], exit_codes: &[i32]) -> Vec<String> {
+    when.iter().cloned().chain(exit_codes.iter().map(|c| format!("exit_code:{c}"))).collect()
 }
 
 /// GitLab's automatic retry rules: the failure reason matches `retry:when`
@@ -938,7 +962,7 @@ pub async fn retry_job(state: &AppState, build: &Build, user_id: Option<i64>) ->
         },
     )
     .await?;
-    if let Some(env) = StoredSpec::of(&b).ok().and_then(|s| s.job.environment) {
+    if let Some(env) = crate::ci::environments::env_of(&b) {
         let project = forgust_db::projects::find(&mut *tx, b.project_id).await?.context("project vanished")?;
         crate::ci::environments::on_job_created(
             &mut tx,
